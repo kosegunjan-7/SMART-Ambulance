@@ -11,4 +11,10 @@ module.exports = {
   otpExpiryMinutes: Number(process.env.OTP_EXPIRY_MINUTES) || 10,
   driverAcceptTimeoutSeconds: Number(process.env.DRIVER_ACCEPT_TIMEOUT_SECONDS) || 45,
   adminSetupKey: process.env.ADMIN_SETUP_KEY || 'SAS-ADMIN-SETUP-2026',
+  mockarooApiKey: process.env.MOCKAROO_API_KEY || '',
+  mockarooDatasetUrl: process.env.MOCKAROO_DATASET_URL || '',
+  hospitalSearchRadiiKm: (process.env.HOSPITAL_SEARCH_RADII_KM || '5,10,20')
+    .split(',')
+    .map((n) => Number(n.trim()))
+    .filter((n) => Number.isFinite(n) && n > 0 && n <= 20),
 };

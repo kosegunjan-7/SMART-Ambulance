@@ -3,12 +3,15 @@ import { useParams, Link } from 'react-router-dom';
 import { Ambulance, Clock, MapPin, Phone } from 'lucide-react';
 import api from '../../api/client';
 import { useSocket } from '../../context/SocketContext';
+import { useLanguage } from '../../i18n/LanguageContext';
+import { LANGUAGE_OPTIONS } from '../../i18n/translations';
 import AmbulanceMap from '../../components/map/AmbulanceMap';
 import StatusTimeline from '../../components/common/StatusTimeline';
 
 export default function SharedTrackingPage() {
   const { token } = useParams();
   const { socket } = useSocket();
+  const { t, lang, changeLanguage } = useLanguage();
   const [trip, setTrip] = useState(null);
   const [timeline, setTimeline] = useState([]);
   const [error, setError] = useState('');
@@ -46,10 +49,10 @@ export default function SharedTrackingPage() {
     return (
       <div className="min-h-screen bg-[#F5F7FA] flex items-center justify-center p-4">
         <div className="bg-white rounded-2xl p-8 max-w-md w-full text-center border border-slate-200 shadow-sm space-y-3">
-          <h2 className="text-lg font-bold text-red-600">Tracking Link Unavailable</h2>
+          <h2 className="text-lg font-bold text-red-600">{t('nav.activeTrip')} Unavailable</h2>
           <p className="text-sm text-slate-600">{error}</p>
           <Link to="/" className="inline-block px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold">
-            Return Home
+            {t('auth.backToHome')}
           </Link>
         </div>
       </div>
@@ -57,7 +60,7 @@ export default function SharedTrackingPage() {
   }
 
   if (!trip) {
-    return <div className="min-h-screen flex items-center justify-center text-sm text-slate-500">Loading live ambulance tracking...</div>;
+    return <div className="min-h-screen flex items-center justify-center text-sm text-slate-500">{t('common.loading')}</div>;
   }
 
   const ambLoc = trip.currentAmbulanceLocation?.coordinates || trip.ambulanceId?.location?.coordinates;
@@ -73,21 +76,33 @@ export default function SharedTrackingPage() {
               <Ambulance className="w-6 h-6" />
             </div>
             <div>
-              <h1 className="font-extrabold text-lg text-slate-900">Live Shared Emergency Tracking ({trip.tripCode})</h1>
+              <h1 className="font-extrabold text-lg text-slate-900">{t('nav.activeTrip')} ({trip.tripCode})</h1>
               <p className="text-xs text-slate-500">
                 Patient: {trip.requestId?.patientName} • {trip.requestId?.emergencyType} ({trip.requestId?.priority})
               </p>
             </div>
           </div>
-          <span className="px-3 py-1 rounded-full bg-blue-100 text-blue-800 text-xs font-bold">
-            {trip.currentStatus}
-          </span>
+          <div className="flex items-center gap-2">
+            <select
+              value={lang}
+              onChange={(e) => changeLanguage(e.target.value)}
+              className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-semibold bg-white"
+            >
+              {LANGUAGE_OPTIONS.map((opt) => (
+                <option key={opt.code} value={opt.code}>{opt.nativeName}</option>
+              ))}
+            </select>
+            <span className="px-3 py-1 rounded-full bg-blue-100 text-blue-800 text-xs font-bold">
+              {t(`timeline.${trip.currentStatus}`, { defaultValue: trip.currentStatus })}
+            </span>
+          </div>
         </div>
 
         <div className="grid lg:grid-cols-3 gap-5">
           <div className="lg:col-span-2">
             <AmbulanceMap
-              center={ambLoc ? [ambLoc[1], ambLoc[0]] : [28.6139, 77.209]}
+              center={ambLoc ? [ambLoc[1], ambLoc[0]] : [22.7196, 75.8577]}
+              zoom={13}
               pickupLocation={pickCoords ? { lat: pickCoords[1], lng: pickCoords[0] } : null}
               ambulances={
                 ambLoc
@@ -123,12 +138,14 @@ export default function SharedTrackingPage() {
                 <div><strong>Driver:</strong> {trip.driverId?.fullName}</div>
                 <div className="flex items-center gap-1"><Phone className="w-3.5 h-3.5" /> {trip.driverId?.phone}</div>
                 <div className="flex items-center gap-1"><Clock className="w-3.5 h-3.5" /> ETA: ~{trip.estimatedEtaMinutes || 5} min</div>
-                <div className="flex items-center gap-1"><MapPin className="w-3.5 h-3.5" /> {trip.hospitalId?.hospitalName}</div>
+                {trip.hospitalId?.hospitalName && (
+                  <div className="flex items-center gap-1"><MapPin className="w-3.5 h-3.5" /> {trip.hospitalId?.hospitalName}</div>
+                )}
               </div>
             </div>
 
             <div className="bg-white rounded-2xl border border-slate-200 p-5">
-              <h3 className="font-bold text-sm text-slate-900 mb-3">Emergency Status Timeline</h3>
+              <h3 className="font-bold text-sm text-slate-900 mb-3">{t('timeline.title')}</h3>
               <StatusTimeline currentStatus={trip.currentStatus} logs={timeline} />
             </div>
           </div>

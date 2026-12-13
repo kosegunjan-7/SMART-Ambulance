@@ -8,13 +8,12 @@ import {
   User,
   Bell,
   Power,
-  Phone,
-  MapPin,
-  Clock,
   CheckCircle2,
   XCircle,
   Volume2,
   AlertTriangle,
+  Crosshair,
+  MapPin,
 } from 'lucide-react';
 import api from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
@@ -29,9 +28,9 @@ import EmptyState from '../../components/common/EmptyState';
 import { playEmergencyAlertSound } from '../../utils/audioAlert';
 
 const TRIP_STEPS = [
-  'Request Accepted',
-  'On the Way',
-  'Reached Pickup Location',
+  'Driver Accepted',
+  'Ambulance On the Way',
+  'Driver Reached Pickup Location',
   'Patient Onboard',
   'Reached Hospital',
   'Trip Completed',
@@ -49,11 +48,15 @@ export default function DriverPortal() {
   const [historyData, setHistoryData] = useState({ trips: [], ratings: [], warnings: [], rejectedRequests: [], summary: {} });
   const [notifications, setNotifications] = useState([]);
 
+  // Driver GPS & manual fallback state
+  const [gpsError, setGpsError] = useState('');
+  const [detectingGps, setDetectingGps] = useState(false);
+
   // Incoming popup + countdown
   const [incomingPopup, setIncomingPopup] = useState(null);
   const [secondsLeft, setSecondsLeft] = useState(0);
 
-  // Forms
+  // Forms (NO driver profile photo fields)
   const [ambForm, setAmbForm] = useState({
     registrationNumber: '',
     type: 'BLS',
@@ -86,7 +89,7 @@ export default function DriverPortal() {
     try {
       const { data } = await api.get('/driver/dashboard');
       setDash(data);
-      setAccount((prev) => ({ ...prev, ...data.driver }));
+      setAccount((prev) => ({ ...prev, ...data.driver, profilePicture: '' }));
       setProfileForm({
         fullName: data.driver?.fullName || '',
         phone: data.driver?.phone || '',
@@ -112,7 +115,7 @@ export default function DriverPortal() {
         const rem = req.driverOfferExpiresAt
           ? Math.max(10, Math.round((new Date(req.driverOfferExpiresAt).getTime() - Date.now()) / 1000))
           : 45;
-        setIncomingPopup({ request: req });
+        setIncomingPopup({ request: req, distanceKm: req.distanceKm, etaMinutes: req.etaMinutes });
         setSecondsLeft(rem);
       }
     } catch {
@@ -146,14 +149,21 @@ export default function DriverPortal() {
     if (!socket) return;
     const onIncoming = (payload) => {
       playEmergencyAlertSound();
-      addToast(`NEW ${payload.request?.priority || ''} SOS REQUEST!`, 'warning');
+      addToast(`NEW ${payload.request?.bookingType === 'Normal' ? 'BOOKING' : payload.request?.priority || 'SOS'} REQUEST!`, 'warning');
       setIncomingPopup(payload);
       setSecondsLeft(payload.countdownSeconds || 45);
       loadDashboard();
     };
     const onCancelled = () => {
-      addToast('Emergency request was cancelled by user.', 'info');
+      addToast('Request was cancelled by the requester.', 'info');
       setIncomingPopup(null);
+      loadDashboard();
+    };
+    const onRequestTaken = (payload) => {
+      addToast(`Request ${payload.requestCode || ''} was assigned to another driver.`, 'info');
+      setIncomingPopup((prev) =>
+        prev?.request && String(prev.request._id) === String(payload.requestId) ? null : prev
+      );
       loadDashboard();
     };
     const onLocation = (payload) => {
@@ -165,10 +175,12 @@ export default function DriverPortal() {
     };
     socket.on('driver:incoming_request', onIncoming);
     socket.on('trip:cancelled', onCancelled);
+    socket.on('driver:request_taken', onRequestTaken);
     socket.on('trip:location_update', onLocation);
     return () => {
       socket.off('driver:incoming_request', onIncoming);
       socket.off('trip:cancelled', onCancelled);
+      socket.off('driver:request_taken', onRequestTaken);
       socket.off('trip:location_update', onLocation);
     };
   }, [socket]);
@@ -203,6 +215,8 @@ export default function DriverPortal() {
       if (accept) setActiveTab('navigation');
     } catch (err) {
       addToast(err.message, 'error');
+      setIncomingPopup(null);
+      loadDashboard();
     }
   };
 
@@ -218,11 +232,26 @@ export default function DriverPortal() {
     }
   };
 
-  const sendLiveGps = () => {
-    if (!navigator.geolocation) {
-      addToast('Browser GPS unavailable.', 'warning');
+  const pushManualOrBrowserGps = async (manualCoords = null) => {
+    setGpsError('');
+    if (manualCoords) {
+      try {
+        await api.post('/driver/location', { lat: manualCoords.lat, lng: manualCoords.lng, isSimulatedDemo: false });
+        addToast('Driver location updated manually on map.', 'success');
+        loadDashboard();
+      } catch (err) {
+        addToast(err.message, 'error');
+      }
       return;
     }
+
+    if (!navigator.geolocation) {
+      const msg = 'Browser Geolocation unavailable. Click anywhere on the map to update your position manually.';
+      setGpsError(msg);
+      addToast(msg, 'warning');
+      return;
+    }
+    setDetectingGps(true);
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
         try {
@@ -231,13 +260,24 @@ export default function DriverPortal() {
             lng: pos.coords.longitude,
             isSimulatedDemo: false,
           });
-          addToast('Live GPS coordinates broadcast!', 'success');
+          addToast('Live GPS coordinates updated!', 'success');
           loadDashboard();
         } catch (err) {
           addToast(err.message, 'error');
+        } finally {
+          setDetectingGps(false);
         }
       },
-      () => addToast('Location permission denied.', 'warning')
+      (err) => {
+        setDetectingGps(false);
+        const msg =
+          err.code === 1
+            ? 'GPS permission denied. Allow browser location access or click on the map to set your fallback position.'
+            : 'GPS unavailable right now. Click on the map to set your position manually.';
+        setGpsError(msg);
+        addToast(msg, 'warning');
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
     );
   };
 
@@ -266,12 +306,20 @@ export default function DriverPortal() {
   const driver = dash.driver;
   const amb = dash.ambulance;
   const activeTrip = dash.activeTrip;
+  const firstIncoming = dash.incomingRequests?.[0] || null;
   const isApproved = driver?.verificationStatus === 'Approved';
   const currentStepIdx = activeTrip ? TRIP_STEPS.indexOf(activeTrip.currentStatus) : -1;
 
   const ambCoords = activeTrip?.currentAmbulanceLocation?.coordinates || amb?.location?.coordinates;
-  const pickCoords = activeTrip?.pickupLocation?.coordinates;
+  const pickCoords = activeTrip?.pickupLocation?.coordinates || firstIncoming?.pickupLocation?.coordinates;
   const hospCoords = activeTrip?.hospitalLocation?.coordinates;
+
+  const driverPoint = ambCoords ? { lat: ambCoords[1], lng: ambCoords[0] } : { lat: 22.7196, lng: 75.8577 };
+  const pickupPoint = pickCoords ? { lat: pickCoords[1], lng: pickCoords[0] } : null;
+  const hospitalPoint = hospCoords ? { lat: hospCoords[1], lng: hospCoords[0] } : null;
+
+  const isHeadingToHospital =
+    activeTrip && ['Driver Reached Pickup Location', 'Patient Onboard', 'Reached Hospital'].includes(activeTrip.currentStatus);
 
   return (
     <DashboardLayout role="driver" navItems={navItems} activeTab={activeTab} setActiveTab={setActiveTab}>
@@ -279,14 +327,13 @@ export default function DriverPortal() {
         <div className="p-10 text-center text-sm text-slate-500">{t('common.loading')}</div>
       ) : (
         <div className="space-y-6">
-          {/* Verification Gate Banner */}
           {!isApproved && (
             <div className="p-4 rounded-2xl bg-amber-50 border border-amber-300 text-amber-900 flex items-start gap-3 text-sm">
               <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
               <div>
                 <div className="font-bold">Document Verification Status: {driver?.verificationStatus}</div>
                 <p className="text-xs mt-0.5">
-                  Admin must verify your driving licence ({driver?.drivingLicenceNumber}) and vehicle RC before you can go Online or accept SOS requests.
+                  Admin must verify your driving licence ({driver?.drivingLicenceNumber}) and vehicle RC before you can go Online or accept requests.
                 </p>
               </div>
             </div>
@@ -295,11 +342,10 @@ export default function DriverPortal() {
           {/* DASHBOARD TAB */}
           {activeTab === 'dashboard' && (
             <div className="space-y-6">
-              {/* Large Online/Offline Toggle Card */}
               <div className="bg-white rounded-2xl border border-blue-200 p-6 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-xs">
                 <div className="space-y-1">
                   <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold uppercase tracking-wider text-slate-500">Duty Status</span>
+                    <span className="text-xs font-bold uppercase tracking-wider text-slate-500">{t('driver.dutyStatus')}</span>
                     <span
                       className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
                         driver?.availabilityStatus === 'Available'
@@ -318,13 +364,21 @@ export default function DriverPortal() {
                   </p>
                 </div>
 
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => pushManualOrBrowserGps()}
+                    disabled={detectingGps}
+                    className="px-3.5 py-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#1565C0] border border-blue-200 text-xs font-bold inline-flex items-center gap-1.5"
+                  >
+                    <Crosshair className="w-4 h-4" /> {detectingGps ? t('map.detecting') : t('driver.pushGps')}
+                  </button>
                   <button
                     type="button"
                     onClick={playEmergencyAlertSound}
                     className="px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5"
                   >
-                    <Volume2 className="w-4 h-4" /> Test Siren Alert
+                    <Volume2 className="w-4 h-4" /> Alert Tone
                   </button>
                   <button
                     type="button"
@@ -337,19 +391,24 @@ export default function DriverPortal() {
                     }`}
                   >
                     <Power className="w-5 h-5" />
-                    {driver?.availabilityStatus === 'Available' ? 'Go Offline' : 'Go Online (Available)'}
+                    {driver?.availabilityStatus === 'Available' ? t('driver.goOffline') : t('driver.goOnline')}
                   </button>
                 </div>
               </div>
 
-              {/* KPI Grid */}
+              {gpsError && (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 font-medium">
+                  {gpsError}
+                </div>
+              )}
+
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                 <div className="bg-white rounded-2xl border border-slate-200 p-4">
                   <div className="text-xs text-slate-500">Completed Trips</div>
                   <div className="text-2xl font-extrabold text-[#1565C0] mt-1">{driver?.completedTrips ?? 0}</div>
                 </div>
                 <div className="bg-white rounded-2xl border border-slate-200 p-4">
-                  <div className="text-xs text-slate-500">Total Earnings (Demo)</div>
+                  <div className="text-xs text-slate-500">Total Earnings</div>
                   <div className="text-2xl font-extrabold text-emerald-700 mt-1">₹{driver?.totalEarnings ?? 0}</div>
                 </div>
                 <div className="bg-white rounded-2xl border border-slate-200 p-4">
@@ -364,78 +423,130 @@ export default function DriverPortal() {
                 </div>
               </div>
 
-              {/* Quick Active Trip or Incoming Requests */}
-              {activeTrip ? (
-                <div className="bg-white rounded-2xl border border-blue-200 p-5 flex items-center justify-between gap-4">
-                  <div>
-                    <div className="text-xs font-bold text-[#1565C0]">ACTIVE TRIP IN PROGRESS ({activeTrip.tripCode})</div>
-                    <div className="font-bold text-slate-900 mt-0.5">
-                      Status: {activeTrip.currentStatus} • Patient: {activeTrip.requestId?.patientName}
-                    </div>
+              {/* Driver Map + Incoming Requests */}
+              <div className="grid lg:grid-cols-2 gap-6">
+                <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-bold text-sm text-slate-900 flex items-center gap-1.5">
+                      <MapPin className="w-4 h-4 text-[#1565C0]" /> {t('driver.pickupNavigation')}
+                    </h3>
+                    <span className="text-[11px] text-slate-500">Click map to adjust manual fallback GPS</span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('navigation')}
-                    className="px-4 py-2.5 rounded-xl bg-[#1565C0] text-white text-xs font-bold"
-                  >
-                    Open Navigation & Controls
-                  </button>
+                  <AmbulanceMap
+                    center={[driverPoint.lat, driverPoint.lng]}
+                    zoom={12}
+                    pickupLocation={pickupPoint}
+                    pickupAddress={activeTrip?.requestId?.pickupAddress || firstIncoming?.pickupAddress || ''}
+                    ambulances={amb ? [{ ...amb, location: { coordinates: [driverPoint.lng, driverPoint.lat] } }] : []}
+                    hospitals={activeTrip?.hospitalId ? [activeTrip.hospitalId] : []}
+                    routeFrom={driverPoint}
+                    routeTo={isHeadingToHospital && hospitalPoint ? hospitalPoint : pickupPoint}
+                    onSelectLocation={(coords) => pushManualOrBrowserGps(coords)}
+                    height="330px"
+                  />
                 </div>
-              ) : (
-                <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
-                  <h3 className="font-bold text-sm text-slate-900">Pending Incoming SOS Requests ({dash.incomingRequests.length})</h3>
-                  {dash.incomingRequests.length === 0 ? (
-                    <EmptyState title="No pending SOS requests" subtitle="Stay Online and Available to automatically receive nearby verified emergency dispatches." />
-                  ) : (
-                    dash.incomingRequests.map((req) => (
-                      <div key={req._id} className="p-4 rounded-xl bg-blue-50 border border-blue-200 flex flex-wrap items-center justify-between gap-3">
-                        <div className="text-xs space-y-1">
-                          <div className="font-extrabold text-sm text-slate-900">
-                            {req.requestCode} — {req.emergencyType} ({req.priority})
-                          </div>
-                          <div>Patient: {req.patientName} ({req.patientPhone})</div>
-                          <div>Pickup: {req.pickupAddress}</div>
-                        </div>
-                        <div className="flex gap-2">
-                          <button onClick={() => respondToRequest(req._id, false)} className="px-4 py-2 rounded-xl bg-white border border-red-300 text-red-700 text-xs font-bold">
-                            Reject
-                          </button>
-                          <button onClick={() => respondToRequest(req._id, true)} className="px-4 py-2 rounded-xl bg-[#1565C0] text-white text-xs font-bold">
-                            Accept Request
-                          </button>
-                        </div>
+
+                <div className="space-y-4">
+                  {activeTrip ? (
+                    <div className="bg-white rounded-2xl border border-blue-200 p-5 space-y-3">
+                      <div className="text-xs font-bold text-[#1565C0]">ACTIVE TRIP ({activeTrip.tripCode})</div>
+                      <div className="font-bold text-slate-900">
+                        Status: {activeTrip.currentStatus} • Patient: {activeTrip.requestId?.patientName}
                       </div>
-                    ))
+                      <div className="text-xs text-slate-600">Pickup: {activeTrip.requestId?.pickupAddress}</div>
+                      {activeTrip.hospitalId && (
+                        <div className="text-xs text-teal-800 font-semibold">
+                          Assigned Hospital: {activeTrip.hospitalId.hospitalName}
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('navigation')}
+                        className="px-4 py-2.5 rounded-xl bg-[#1565C0] text-white text-xs font-bold"
+                      >
+                        Open Trip Navigation & Controls
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+                      <h3 className="font-bold text-sm text-slate-900">
+                        Incoming Requests ({dash.incomingRequests.length})
+                      </h3>
+                      {dash.incomingRequests.length === 0 ? (
+                        <EmptyState title="No pending requests" subtitle="Stay Online and Available to receive SOS or Normal Booking requests matching your ambulance category." />
+                      ) : (
+                        dash.incomingRequests.map((req) => (
+                          <div key={req._id} className="p-4 rounded-xl bg-blue-50 border border-blue-200 flex flex-wrap items-center justify-between gap-3">
+                            <div className="text-xs space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-extrabold text-sm text-slate-900">
+                                  {req.requestCode} — {req.emergencyType}
+                                </span>
+                                <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 font-bold">
+                                  {req.preferredAmbulanceType === 'Auto' ? 'Any Category' : `${req.preferredAmbulanceType} Required`}
+                                </span>
+                                <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-800 font-bold">
+                                  {req.bookingType === 'Normal' ? 'Normal Booking' : req.priority}
+                                </span>
+                              </div>
+                              <div>Patient: {req.patientName} ({req.patientPhone})</div>
+                              <div>Pickup: {req.pickupAddress}</div>
+                              <div>
+                                Road Distance: <strong>{req.distanceKm ?? '-'} km</strong> (~{req.etaMinutes ?? '-'} min) •{' '}
+                                {new Date(req.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                              </div>
+                            </div>
+                            <div className="flex gap-2">
+                              <button onClick={() => respondToRequest(req._id, false)} className="px-4 py-2 rounded-xl bg-white border border-red-300 text-red-700 text-xs font-bold">
+                                {t('driver.rejectRequest')}
+                              </button>
+                              <button onClick={() => respondToRequest(req._id, true)} className="px-4 py-2 rounded-xl bg-[#1565C0] text-white text-xs font-bold">
+                                {t('driver.acceptRequest')}
+                              </button>
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
                   )}
                 </div>
-              )}
+              </div>
             </div>
           )}
 
           {/* INCOMING REQUESTS TAB */}
           {activeTab === 'incoming' && (
             <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
-              <h2 className="font-extrabold text-lg text-slate-900">Incoming Emergency Requests</h2>
+              <h2 className="font-extrabold text-lg text-slate-900">{t('nav.incomingRequests')}</h2>
               {dash.incomingRequests.length === 0 ? (
-                <EmptyState title="No incoming SOS requests right now" />
+                <EmptyState title="No incoming requests right now" />
               ) : (
                 <div className="space-y-3">
                   {dash.incomingRequests.map((req) => (
                     <div key={req._id} className="p-4 rounded-2xl bg-blue-50/70 border border-blue-200 flex flex-wrap items-center justify-between gap-4">
                       <div className="space-y-1 text-xs">
-                        <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-800 font-bold">{req.priority}</span>
+                        <div className="flex flex-wrap gap-1.5">
+                          <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-800 font-bold">{req.priority}</span>
+                          <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 font-bold">
+                            {req.preferredAmbulanceType === 'Auto' ? 'ALS / BLS Eligible' : `${req.preferredAmbulanceType} Required`}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-slate-200 text-slate-800 font-bold">
+                            {req.bookingType || 'SOS'}
+                          </span>
+                        </div>
                         <h3 className="font-extrabold text-base text-slate-900">{req.emergencyType} — {req.requestCode}</h3>
                         <div><strong>Patient:</strong> {req.patientName} ({req.patientPhone})</div>
                         <div><strong>Pickup:</strong> {req.pickupAddress}</div>
-                        <div><strong>Recommended Hospital:</strong> {req.recommendedHospitalId?.hospitalName || 'Nearest Verified'}</div>
+                        {req.destinationAddress && <div><strong>Destination:</strong> {req.destinationAddress}</div>}
+                        <div><strong>Distance & ETA:</strong> {req.distanceKm ?? '-'} km (~{req.etaMinutes ?? '-'} min)</div>
                         <div><strong>Estimated Fare:</strong> ₹{req.estimatedFareBreakdown?.totalEstimatedFare ?? 0}</div>
                       </div>
                       <div className="flex gap-2">
                         <button onClick={() => respondToRequest(req._id, false)} className="px-4 py-2.5 rounded-xl border border-red-300 bg-white text-red-700 text-xs font-bold">
-                          Reject Request
+                          {t('driver.rejectRequest')}
                         </button>
                         <button onClick={() => respondToRequest(req._id, true)} className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">
-                          Accept Request
+                          {t('driver.acceptRequest')}
                         </button>
                       </div>
                     </div>
@@ -449,7 +560,7 @@ export default function DriverPortal() {
           {activeTab === 'navigation' && (
             <div className="space-y-5">
               {!activeTrip ? (
-                <EmptyState icon={Navigation} title="No active trip" subtitle="Accept an incoming SOS request to begin navigation and 6-step status updates." />
+                <EmptyState icon={Navigation} title="No active trip" subtitle="Accept an incoming request to start pickup and hospital navigation." />
               ) : (
                 <div className="grid lg:grid-cols-3 gap-5">
                   <div className="lg:col-span-2 space-y-4">
@@ -462,29 +573,30 @@ export default function DriverPortal() {
                         <p className="text-xs text-slate-500">
                           Patient: {activeTrip.requestId?.patientName} • {activeTrip.requestId?.patientPhone}
                         </p>
+                        <p className="text-xs text-slate-700 mt-0.5">
+                          <strong>Pickup Address:</strong> {activeTrip.requestId?.pickupAddress}
+                        </p>
                       </div>
                       <button
                         type="button"
-                        onClick={sendLiveGps}
+                        onClick={() => pushManualOrBrowserGps()}
+                        disabled={detectingGps}
                         className="px-3.5 py-2 rounded-xl bg-blue-50 text-[#1565C0] border border-blue-200 text-xs font-bold"
                       >
-                        Push Device GPS Now
+                        {detectingGps ? t('map.detecting') : t('driver.pushGps')}
                       </button>
                     </div>
 
                     <AmbulanceMap
-                      center={ambCoords ? [ambCoords[1], ambCoords[0]] : [28.6139, 77.209]}
-                      pickupLocation={pickCoords ? { lat: pickCoords[1], lng: pickCoords[0] } : null}
-                      ambulances={ambCoords ? [{ ...amb, status: 'Busy', location: { coordinates: ambCoords } }] : []}
+                      center={[driverPoint.lat, driverPoint.lng]}
+                      zoom={13}
+                      pickupLocation={pickupPoint}
+                      pickupAddress={activeTrip.requestId?.pickupAddress}
+                      ambulances={amb ? [{ ...amb, status: 'Busy', location: { coordinates: [driverPoint.lng, driverPoint.lat] } }] : []}
                       hospitals={activeTrip.hospitalId ? [activeTrip.hospitalId] : []}
-                      routeFrom={ambCoords ? { lat: ambCoords[1], lng: ambCoords[0] } : null}
-                      routeTo={
-                        ['Patient Onboard', 'Reached Hospital'].includes(activeTrip.currentStatus) && hospCoords
-                          ? { lat: hospCoords[1], lng: hospCoords[0] }
-                          : pickCoords
-                          ? { lat: pickCoords[1], lng: pickCoords[0] }
-                          : null
-                      }
+                      routeFrom={driverPoint}
+                      routeTo={isHeadingToHospital && hospitalPoint ? hospitalPoint : pickupPoint}
+                      onSelectLocation={(coords) => pushManualOrBrowserGps(coords)}
                       height="390px"
                     />
                   </div>
@@ -520,8 +632,8 @@ export default function DriverPortal() {
 
                     <div className="bg-white rounded-2xl border border-slate-200 p-5 text-xs space-y-1.5">
                       <div className="font-bold text-sm text-slate-900">Destination Hospital</div>
-                      <div><strong>{activeTrip.hospitalId?.hospitalName}</strong></div>
-                      <div>{activeTrip.hospitalId?.address}</div>
+                      <div><strong>{activeTrip.hospitalId?.hospitalName || 'Auto-assigned upon reaching pickup'}</strong></div>
+                      {activeTrip.hospitalId?.address && <div>{activeTrip.hospitalId.address}</div>}
                       <div>Hospital Decision: <strong>{activeTrip.hospitalDecision}</strong></div>
                       <div className="pt-2">
                         <StatusTimeline currentStatus={activeTrip.currentStatus} logs={dash.timeline} />
@@ -543,7 +655,7 @@ export default function DriverPortal() {
                   <input type="text" required value={ambForm.registrationNumber} onChange={(e) => setAmbForm((a) => ({ ...a, registrationNumber: e.target.value }))} className="w-full rounded-xl border px-3 py-2 text-sm" />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Type (BLS/ALS)</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Category (BLS/ALS)</label>
                   <select value={ambForm.type} onChange={(e) => setAmbForm((a) => ({ ...a, type: e.target.value }))} className="w-full rounded-xl border px-3 py-2 text-sm">
                     <option value="BLS">BLS</option>
                     <option value="ALS">ALS</option>
@@ -642,7 +754,7 @@ export default function DriverPortal() {
                 </div>
 
                 <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
-                  <h3 className="font-bold text-sm text-slate-900">Warnings, Fines & Rejected Requests</h3>
+                  <h3 className="font-bold text-sm text-slate-900">Warnings, Fines & Declined Requests</h3>
                   {historyData.warnings.map((w) => (
                     <div key={w._id} className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs">
                       <div className="font-bold text-red-800">{w.severity} {w.fineAmount > 0 ? `(₹${w.fineAmount})` : ''}</div>
@@ -651,7 +763,7 @@ export default function DriverPortal() {
                   ))}
                   {historyData.rejectedRequests.map((rq) => (
                     <div key={rq._id} className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs">
-                      Rejected: <strong>{rq.requestCode}</strong> ({rq.emergencyType})
+                      Declined: <strong>{rq.requestCode}</strong> ({rq.emergencyType})
                     </div>
                   ))}
                   {historyData.warnings.length === 0 && historyData.rejectedRequests.length === 0 && (
@@ -662,14 +774,23 @@ export default function DriverPortal() {
             </div>
           )}
 
-          {/* DRIVER PROFILE TAB */}
+          {/* DRIVER PROFILE TAB (NO photo upload or display) */}
           {activeTab === 'profile' && (
             <form onSubmit={saveProfile} className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4 max-w-2xl">
-              <h2 className="font-extrabold text-lg text-slate-900">Driver Profile & Licence Details</h2>
+              <div className="flex items-center gap-3">
+                <div className="w-12 h-12 rounded-full bg-[#1565C0] text-white font-extrabold flex items-center justify-center text-base">
+                  {(driver?.fullName || 'D').split(' ').slice(0, 2).map((s) => s[0]).join('').toUpperCase()}
+                </div>
+                <div>
+                  <h2 className="font-extrabold text-lg text-slate-900">Driver Profile & Licence Details</h2>
+                  <p className="text-xs text-slate-500">Profile photos are disabled for driver accounts; initials avatar is used.</p>
+                </div>
+              </div>
+
               <div className="grid sm:grid-cols-2 gap-3 text-xs">
                 <div className="p-3 rounded-xl bg-slate-50 border"><strong>Driving Licence:</strong> {driver?.drivingLicenceNumber}</div>
                 <div className="p-3 rounded-xl bg-slate-50 border"><strong>Verification:</strong> {driver?.verificationStatus}</div>
-                <div className="p-3 rounded-xl bg-slate-50 border"><strong>Age / DOB:</strong> {driver?.age || '-'} yrs</div>
+                <div className="p-3 rounded-xl bg-slate-50 border"><strong>Age:</strong> {driver?.age || '-'} yrs</div>
                 <div className="p-3 rounded-xl bg-slate-50 border"><strong>Email:</strong> {driver?.email}</div>
               </div>
               <div className="grid sm:grid-cols-2 gap-3">
@@ -698,7 +819,7 @@ export default function DriverPortal() {
                 onVerifyExisting={async () => {
                   try {
                     await api.post('/auth/aadhaar-demo-verify', { aadhaarNumber, consentGiven: aadhaarConsent, demoVerifyAction: aadhaarDemoAction });
-                    addToast('Aadhaar mock demo verification updated.', 'success');
+                    addToast('Aadhaar verification status updated.', 'success');
                     loadDashboard();
                   } catch (err) {
                     addToast(err.message, 'error');
@@ -717,7 +838,7 @@ export default function DriverPortal() {
             <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-3">
               <h2 className="font-extrabold text-lg text-slate-900">{t('nav.notifications')}</h2>
               {notifications.length === 0 ? (
-                <EmptyState title="No notifications" />
+                <EmptyState title={t('common.noData')} />
               ) : (
                 notifications.map((n) => (
                   <div key={n._id} className="p-3.5 rounded-xl border border-slate-200 text-xs">
@@ -731,14 +852,16 @@ export default function DriverPortal() {
         </div>
       )}
 
-      {/* Audible Incoming Request Popup Alert with Countdown */}
+      {/* Audible Incoming Request Popup Alert with Countdown & Category Badge */}
       {incomingPopup && (
         <div className="fixed inset-0 z-[9995] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-md w-full p-6 border-4 border-[#1565C0] shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-[#1565C0] font-extrabold">
                 <Siren className="w-6 h-6 animate-bounce" />
-                <span>INCOMING SOS DISPATCH</span>
+                <span>
+                  {incomingPopup.request?.bookingType === 'Normal' ? 'NEW NORMAL BOOKING' : 'INCOMING SOS DISPATCH'}
+                </span>
               </div>
               <span className="px-3 py-1 rounded-full bg-red-100 text-red-700 font-extrabold text-xs">
                 {secondsLeft}s
@@ -746,14 +869,26 @@ export default function DriverPortal() {
             </div>
 
             <div className="p-4 rounded-2xl bg-blue-50 border border-blue-200 text-xs space-y-1.5">
-              <div className="font-extrabold text-sm text-slate-900">
-                {incomingPopup.request?.emergencyType} — {incomingPopup.request?.priority}
+              <div className="flex flex-wrap gap-1.5 pb-1">
+                <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 font-bold">
+                  {incomingPopup.request?.preferredAmbulanceType === 'Auto'
+                    ? 'Category: Any (ALS/BLS)'
+                    : `Category: ${incomingPopup.request?.preferredAmbulanceType} Required`}
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-800 font-bold">
+                  {incomingPopup.request?.priority}
+                </span>
               </div>
-              <div><strong>Patient:</strong> {incomingPopup.request?.patientName}</div>
-              <div><strong>Phone:</strong> {incomingPopup.request?.patientPhone}</div>
+              <div className="font-extrabold text-sm text-slate-900">
+                {incomingPopup.request?.emergencyType} — {incomingPopup.request?.requestCode}
+              </div>
+              <div><strong>Patient:</strong> {incomingPopup.request?.patientName} ({incomingPopup.request?.patientPhone})</div>
               <div><strong>Pickup:</strong> {incomingPopup.request?.pickupAddress}</div>
+              {incomingPopup.request?.destinationAddress && (
+                <div><strong>Destination:</strong> {incomingPopup.request?.destinationAddress}</div>
+              )}
               {incomingPopup.distanceKm !== undefined && (
-                <div><strong>Distance:</strong> {incomingPopup.distanceKm} km (~{incomingPopup.etaMinutes} min ETA)</div>
+                <div><strong>Distance from you:</strong> {incomingPopup.distanceKm} km (~{incomingPopup.etaMinutes} min ETA)</div>
               )}
             </div>
 
@@ -763,14 +898,14 @@ export default function DriverPortal() {
                 onClick={() => respondToRequest(incomingPopup.request._id, false)}
                 className="py-3 rounded-xl border border-red-300 text-red-700 font-bold text-sm flex items-center justify-center gap-1.5"
               >
-                <XCircle className="w-4 h-4" /> Reject
+                <XCircle className="w-4 h-4" /> {t('driver.rejectRequest')}
               </button>
               <button
                 type="button"
                 onClick={() => respondToRequest(incomingPopup.request._id, true)}
                 className="py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm flex items-center justify-center gap-1.5"
               >
-                <CheckCircle2 className="w-4 h-4" /> Accept
+                <CheckCircle2 className="w-4 h-4" /> {t('driver.acceptRequest')}
               </button>
             </div>
           </div>

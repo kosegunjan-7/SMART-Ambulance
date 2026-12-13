@@ -8,12 +8,12 @@ const aadhaarSchema = new mongoose.Schema(
     consentTimestamp: { type: Date },
     verificationStatus: {
       type: String,
-      enum: ['Pending', 'Verified (Demo)', 'Rejected'],
-      default: 'Pending',
+      enum: ['Not Verified', 'Verification Pending', 'Verified', 'Verification Failed'],
+      default: 'Not Verified',
     },
     verificationNote: {
       type: String,
-      default: 'Mock demo verification only (not official UIDAI verification).',
+      default: 'Development verification flow only (not connected to official UIDAI APIs).',
     },
   },
   { _id: false }
@@ -27,8 +27,8 @@ const geoPointSchema = new mongoose.Schema(
       default: 'Point',
     },
     coordinates: {
-      type: [Number], // [longitude, latitude]
-      default: [77.209, 28.6139],
+      type: [Number], // [longitude, latitude] (Indore default)
+      default: [75.8577, 22.7196],
     },
   },
   { _id: false }

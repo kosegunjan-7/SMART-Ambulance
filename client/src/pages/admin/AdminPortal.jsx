@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   LayoutDashboard,
   Map,
@@ -15,6 +15,12 @@ import {
   FileText,
   CheckCircle2,
   XCircle,
+  ClipboardList,
+  Plus,
+  Pencil,
+  Trash2,
+  ShieldCheck,
+  X,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -36,6 +42,7 @@ import { useLanguage } from '../../i18n/LanguageContext';
 import DashboardLayout from '../../components/layout/DashboardLayout';
 import AmbulanceMap from '../../components/map/AmbulanceMap';
 import EmptyState from '../../components/common/EmptyState';
+import ConfirmModal from '../../components/common/ConfirmModal';
 import { exportTripsPdfReport } from '../../utils/pdfReport';
 
 const CHART_COLORS = ['#3949AB', '#1565C0', '#00897B', '#D32F2F', '#F9A825'];
@@ -54,18 +61,112 @@ export default function AdminPortal() {
   const [users, setUsers] = useState([]);
   const [driversData, setDriversData] = useState({ drivers: [], ambulances: [] });
   const [hospitals, setHospitals] = useState([]);
+  const [recordsData, setRecordsData] = useState({ requests: [], trips: [], notifications: [] });
   const [complaintsData, setComplaintsData] = useState({ complaints: [], flaggedRequests: [], reportedRatings: [], warnings: [] });
   const [fareConfig, setFareConfig] = useState({});
   const [reports, setReports] = useState({ trips: [], requests: [], complaints: [], ratings: [], drivers: [], hospitals: [] });
   const [auditLogs, setAuditLogs] = useState([]);
   const [notifications, setNotifications] = useState([]);
 
-  // Quick Add Forms
-  const [newAmb, setNewAmb] = useState({ registrationNumber: '', type: 'BLS', modelName: '', lat: '28.625', lng: '77.215' });
-  const [newHosp, setNewHosp] = useState({ hospitalName: '', registrationNumber: '', category: 'Private', address: '', contactNumber: '', email: '', representativeName: '' });
-  const [announcement, setAnnouncement] = useState({ targetGroup: 'all', title: '', message: '' });
+  // Live Monitor filters & info panel
+  const [ambStatusFilter, setAmbStatusFilter] = useState('All');
+  const [showHospitalsOnMap, setShowHospitalsOnMap] = useState(true);
+  const [showRequestsOnMap, setShowRequestsOnMap] = useState(true);
+  const [selectedMarker, setSelectedMarker] = useState(null);
 
-  // Complaint action modal state
+  // Confirm delete modal
+  const [confirmState, setConfirmState] = useState({ open: false, title: '', message: '', onConfirm: null });
+
+  // User Create / Edit modal
+  const [userModal, setUserModal] = useState({
+    open: false,
+    mode: 'create',
+    id: null,
+    fullName: '',
+    phone: '',
+    email: '',
+    password: '',
+    address: 'Vijay Nagar, Indore, MP',
+    bloodGroup: 'O+',
+    gender: 'Male',
+    accountVerified: true,
+  });
+
+  // Driver Create / Edit modal
+  const [driverModal, setDriverModal] = useState({
+    open: false,
+    mode: 'create',
+    id: null,
+    fullName: '',
+    phone: '',
+    email: '',
+    password: '',
+    drivingLicenceNumber: '',
+    address: 'Indore, Madhya Pradesh',
+    ambulanceId: '',
+    verificationStatus: 'Approved',
+  });
+
+  // Ambulance Create / Edit modal
+  const [ambModal, setAmbModal] = useState({
+    open: false,
+    mode: 'create',
+    id: null,
+    registrationNumber: '',
+    type: 'BLS',
+    modelName: 'Force Traveller Ambulance',
+    city: 'Indore',
+    status: 'Offline',
+    allowBlsFallback: false,
+    verificationStatus: 'Approved',
+    driverId: '',
+    lat: '22.7196',
+    lng: '75.8577',
+    equipment: {
+      oxygenCylinder: true,
+      defibrillator: false,
+      stretcher: true,
+      ventilator: false,
+      firstAid: true,
+    },
+  });
+
+  // Hospital Create / Edit modal
+  const [hospModal, setHospModal] = useState({
+    open: false,
+    mode: 'create',
+    id: null,
+    hospitalName: '',
+    registrationNumber: '',
+    category: 'Private',
+    address: '',
+    city: 'Indore',
+    contactNumber: '',
+    email: '',
+    representativeName: '',
+    lat: '22.7196',
+    lng: '75.8577',
+  });
+
+  // Facility Edit modal
+  const [facModal, setFacModal] = useState({
+    open: false,
+    hospitalId: null,
+    hospitalName: '',
+    emergencyDepartmentOpen: true,
+    emergencyBedsAvailable: 5,
+    emergencyBedsTotal: 10,
+    icuBedsAvailable: 2,
+    icuBedsTotal: 5,
+    ventilatorsAvailable: 1,
+    ventilatorsTotal: 3,
+    traumaCare: true,
+    cardiacCare: true,
+    maternityCare: true,
+    updateHistory: [],
+  });
+
+  const [announcement, setAnnouncement] = useState({ targetGroup: 'all', title: '', message: '' });
   const [complaintAction, setComplaintAction] = useState({ open: false, item: null, status: 'Resolved', remarks: '', issueWarning: false, fineAmount: 0, suspendTarget: false });
 
   const navItems = [
@@ -74,6 +175,7 @@ export default function AdminPortal() {
     { key: 'users', label: t('nav.usersManage'), icon: Users },
     { key: 'drivers', label: t('nav.driversManage'), icon: Ambulance },
     { key: 'hospitals', label: t('nav.hospitalsManage'), icon: Building2 },
+    { key: 'records', label: t('nav.recordsManage'), icon: ClipboardList },
     { key: 'complaints', label: t('nav.complaintsManage'), icon: ShieldAlert },
     { key: 'fares', label: t('nav.fareConfig'), icon: IndianRupee },
     { key: 'reports', label: t('nav.reports'), icon: FileBarChart },
@@ -84,12 +186,13 @@ export default function AdminPortal() {
 
   const loadAll = async () => {
     try {
-      const [dRes, mRes, uRes, drRes, hRes, cRes, fRes, rRes, aRes, nRes] = await Promise.all([
+      const [dRes, mRes, uRes, drRes, hRes, recRes, cRes, fRes, rRes, aRes, nRes] = await Promise.all([
         api.get('/admin/dashboard'),
         api.get('/admin/live-monitor'),
         api.get('/admin/users'),
         api.get('/admin/drivers'),
         api.get('/admin/hospitals'),
+        api.get('/admin/records'),
         api.get('/admin/complaints'),
         api.get('/admin/fare-config'),
         api.get('/admin/reports/summary'),
@@ -101,6 +204,7 @@ export default function AdminPortal() {
       setUsers(uRes.data.users || []);
       setDriversData(drRes.data);
       setHospitals(hRes.data.hospitals || []);
+      setRecordsData(recRes.data);
       setComplaintsData(cRes.data);
       setFareConfig(fRes.data.config || {});
       setReports(rRes.data);
@@ -131,11 +235,74 @@ export default function AdminPortal() {
     };
   }, [socket]);
 
+  const askConfirm = (title, message, onConfirm) => {
+    setConfirmState({ open: true, title, message, onConfirm });
+  };
+
+  // --- USERS CRUD ---
+  const saveUserModal = async (e) => {
+    e.preventDefault();
+    try {
+      if (userModal.mode === 'create') {
+        await api.post('/admin/users', userModal);
+        addToast('User created successfully.', 'success');
+      } else {
+        await api.put(`/admin/users/${userModal.id}`, userModal);
+        addToast('User updated successfully.', 'success');
+      }
+      setUserModal((m) => ({ ...m, open: false }));
+      loadAll();
+    } catch (err) {
+      addToast(err.message, 'error');
+    }
+  };
+
   const toggleUserStatus = async (user) => {
     const next = user.status === 'active' ? 'suspended' : 'active';
     try {
       await api.patch(`/admin/users/${user._id}/status`, { status: next, reason: next === 'suspended' ? 'Admin moderation' : '' });
       addToast(`User ${next}.`, 'success');
+      loadAll();
+    } catch (err) {
+      addToast(err.message, 'error');
+    }
+  };
+
+  const toggleUserVerify = async (user) => {
+    try {
+      await api.patch(`/admin/users/${user._id}/status`, { accountVerified: !user.accountVerified });
+      addToast(user.accountVerified ? 'User verification revoked.' : 'User account verified.', 'success');
+      loadAll();
+    } catch (err) {
+      addToast(err.message, 'error');
+    }
+  };
+
+  const deleteUser = (user) => {
+    askConfirm('Remove User Account', `Remove ${user.fullName} from active records? Completed trip history will remain preserved.`, async () => {
+      try {
+        await api.delete(`/admin/users/${user._id}`);
+        addToast('User removed from active roster.', 'success');
+        setConfirmState((c) => ({ ...c, open: false }));
+        loadAll();
+      } catch (err) {
+        addToast(err.message, 'error');
+      }
+    });
+  };
+
+  // --- DRIVERS CRUD ---
+  const saveDriverModal = async (e) => {
+    e.preventDefault();
+    try {
+      if (driverModal.mode === 'create') {
+        await api.post('/admin/drivers', driverModal);
+        addToast('Driver added.', 'success');
+      } else {
+        await api.put(`/admin/drivers/${driverModal.id}`, driverModal);
+        addToast('Driver updated.', 'success');
+      }
+      setDriverModal((m) => ({ ...m, open: false }));
       loadAll();
     } catch (err) {
       addToast(err.message, 'error');
@@ -163,6 +330,81 @@ export default function AdminPortal() {
     }
   };
 
+  const deleteDriver = (driver) => {
+    askConfirm('Remove Driver Record', `Remove ${driver.fullName} from active driver fleet? Historical trips will be preserved.`, async () => {
+      try {
+        await api.delete(`/admin/drivers/${driver._id}`);
+        addToast('Driver record removed.', 'success');
+        setConfirmState((c) => ({ ...c, open: false }));
+        loadAll();
+      } catch (err) {
+        addToast(err.message, 'error');
+      }
+    });
+  };
+
+  // --- AMBULANCES CRUD ---
+  const saveAmbModal = async (e) => {
+    e.preventDefault();
+    try {
+      const payload = {
+        registrationNumber: ambModal.registrationNumber,
+        type: ambModal.type,
+        modelName: ambModal.modelName,
+        city: ambModal.city,
+        status: ambModal.status,
+        allowBlsFallback: ambModal.allowBlsFallback,
+        verificationStatus: ambModal.verificationStatus,
+        driverId: ambModal.driverId || null,
+        lat: Number(ambModal.lat) || 22.7196,
+        lng: Number(ambModal.lng) || 75.8577,
+        equipment: ambModal.equipment,
+      };
+      if (ambModal.mode === 'create') {
+        await api.post('/admin/ambulances', payload);
+        addToast('Ambulance added to fleet.', 'success');
+      } else {
+        await api.put(`/admin/ambulances/${ambModal.id}`, payload);
+        addToast('Ambulance updated.', 'success');
+      }
+      setAmbModal((m) => ({ ...m, open: false }));
+      loadAll();
+    } catch (err) {
+      addToast(err.message, 'error');
+    }
+  };
+
+  const deleteAmbulance = (amb) => {
+    askConfirm('Remove Ambulance', `Deactivate and remove ambulance ${amb.registrationNumber}?`, async () => {
+      try {
+        await api.delete(`/admin/ambulances/${amb._id}`);
+        addToast('Ambulance removed.', 'success');
+        setConfirmState((c) => ({ ...c, open: false }));
+        loadAll();
+      } catch (err) {
+        addToast(err.message, 'error');
+      }
+    });
+  };
+
+  // --- HOSPITALS & FACILITIES CRUD ---
+  const saveHospModal = async (e) => {
+    e.preventDefault();
+    try {
+      if (hospModal.mode === 'create') {
+        await api.post('/admin/hospitals', hospModal);
+        addToast('Hospital registered and approved.', 'success');
+      } else {
+        await api.put(`/admin/hospitals/${hospModal.id}`, hospModal);
+        addToast('Hospital details updated.', 'success');
+      }
+      setHospModal((m) => ({ ...m, open: false }));
+      loadAll();
+    } catch (err) {
+      addToast(err.message, 'error');
+    }
+  };
+
   const verifyHospital = async (id, verificationStatus) => {
     try {
       await api.patch(`/admin/hospitals/${id}/verify`, { verificationStatus });
@@ -173,30 +415,64 @@ export default function AdminPortal() {
     }
   };
 
-  const addAmbulance = async (e) => {
-    e.preventDefault();
+  const toggleHospitalStatus = async (h) => {
+    const next = h.status === 'active' ? 'suspended' : 'active';
     try {
-      await api.post('/admin/ambulances', newAmb);
-      addToast('Ambulance added to fleet.', 'success');
-      setNewAmb({ registrationNumber: '', type: 'BLS', modelName: '', lat: '28.625', lng: '77.215' });
+      await api.patch(`/admin/hospitals/${h._id}/verify`, { status: next });
+      addToast(`Hospital ${next}.`, 'success');
       loadAll();
     } catch (err) {
       addToast(err.message, 'error');
     }
   };
 
-  const addHospital = async (e) => {
-    e.preventDefault();
+  const verifyFacilitiesStatus = async (hospId, facilityVerificationStatus) => {
     try {
-      await api.post('/admin/hospitals', newHosp);
-      addToast('Hospital created and approved.', 'success');
-      setNewHosp({ hospitalName: '', registrationNumber: '', category: 'Private', address: '', contactNumber: '', email: '', representativeName: '' });
+      await api.patch(`/admin/hospitals/${hospId}/verify-facilities`, {
+        facilityVerificationStatus,
+        notes: facilityVerificationStatus === 'Flagged for Review' ? 'Flagged by System Admin for verification' : 'Verified by System Admin',
+      });
+      addToast(`Facilities status updated to ${facilityVerificationStatus}.`, 'success');
       loadAll();
     } catch (err) {
       addToast(err.message, 'error');
     }
   };
 
+  const saveFacModal = async (e) => {
+    e.preventDefault();
+    try {
+      await api.put(`/admin/hospitals/${facModal.hospitalId}/facilities`, {
+        emergencyDepartmentOpen: facModal.emergencyDepartmentOpen,
+        emergencyBeds: { available: Number(facModal.emergencyBedsAvailable), total: Number(facModal.emergencyBedsTotal) },
+        icuBeds: { available: Number(facModal.icuBedsAvailable), total: Number(facModal.icuBedsTotal) },
+        ventilators: { available: Number(facModal.ventilatorsAvailable), total: Number(facModal.ventilatorsTotal) },
+        traumaCare: facModal.traumaCare,
+        cardiacCare: facModal.cardiacCare,
+        maternityCare: facModal.maternityCare,
+      });
+      addToast('Hospital facilities updated and verified by Admin.', 'success');
+      setFacModal((m) => ({ ...m, open: false }));
+      loadAll();
+    } catch (err) {
+      addToast(err.message, 'error');
+    }
+  };
+
+  const deleteHospital = (hosp) => {
+    askConfirm('Remove Hospital Record', `Remove ${hosp.hospitalName} from active directory? Completed emergency history stays preserved.`, async () => {
+      try {
+        await api.delete(`/admin/hospitals/${hosp._id}`);
+        addToast('Hospital removed.', 'success');
+        setConfirmState((c) => ({ ...c, open: false }));
+        loadAll();
+      } catch (err) {
+        addToast(err.message, 'error');
+      }
+    });
+  };
+
+  // --- COMPLAINTS, SOS FRAUD, FARES, ANNOUNCEMENTS ---
   const submitComplaintAction = async (e) => {
     e.preventDefault();
     try {
@@ -267,7 +543,36 @@ export default function AdminPortal() {
     }
   };
 
+  // Filtered Live Monitoring Data
+  const filteredAmbulances = useMemo(() => {
+    const list = monitor.ambulances || [];
+    if (ambStatusFilter === 'All') return list;
+    return list.filter((a) => a.status === ambStatusFilter);
+  }, [monitor.ambulances, ambStatusFilter]);
+
+  const activeTripRoutes = useMemo(() => {
+    return (monitor.activeTrips || [])
+      .map((tr) => {
+        const ambCoords = tr.currentAmbulanceLocation?.coordinates || tr.ambulanceId?.location?.coordinates;
+        const pickCoords = tr.pickupLocation?.coordinates;
+        const hospCoords = tr.hospitalLocation?.coordinates || tr.hospitalId?.location?.coordinates;
+        const goingToHosp = ['Patient Onboard', 'Reached Hospital'].includes(tr.currentStatus) && hospCoords;
+        const toCoords = goingToHosp ? hospCoords : pickCoords;
+        if (!ambCoords || !toCoords) return null;
+        return {
+          from: { lat: ambCoords[1], lng: ambCoords[0] },
+          to: { lat: toCoords[1], lng: toCoords[0] },
+          color: goingToHosp ? '#00897B' : '#3949AB',
+        };
+      })
+      .filter(Boolean);
+  }, [monitor.activeTrips]);
+
   const s = dash.stats || {};
+  const avgResponseDisplay =
+    s.avgResponseMinutes !== null && s.avgResponseMinutes !== undefined
+      ? `${s.avgResponseMinutes} min (${s.measuredResponseCount || 0} trips)`
+      : 'N/A';
 
   return (
     <DashboardLayout role="admin" navItems={navItems} activeTab={activeTab} setActiveTab={setActiveTab}>
@@ -284,21 +589,31 @@ export default function AdminPortal() {
                   ['Drivers', s.totalDrivers, 'text-blue-700'],
                   ['Ambulances (Avail/Busy/Off)', `${s.totalAmbulances || 0} (${s.availableAmbulances || 0}/${s.busyAmbulances || 0}/${s.offlineAmbulances || 0})`, 'text-emerald-700'],
                   ['Hospitals', s.totalHospitals, 'text-teal-700'],
-                  ['Active SOS', s.activeRequests, 'text-red-600'],
+                  ['Active Requests', s.activeRequests, 'text-red-600'],
                   ['Completed Trips', s.completedTrips, 'text-slate-900'],
                   ['Pending Drivers', s.pendingDriverVerifications, 'text-amber-700'],
                   ['Pending Hospitals', s.pendingHospitalVerifications, 'text-amber-700'],
                   ['Complaints', s.totalComplaints, 'text-red-700'],
                   ['Flagged SOS', s.flaggedSosCount, 'text-orange-700'],
-                  ['Avg Response', `${s.avgResponseMinutes || 8} min`, 'text-indigo-700'],
+                  [t('admin.responseTimeLabel'), avgResponseDisplay, 'text-indigo-700'],
                   ['Cancellations', s.cancelledCount, 'text-slate-600'],
                 ].map(([label, val, color]) => (
                   <div key={label} className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
                     <div className="text-[11px] font-medium text-slate-500">{label}</div>
-                    <div className={`text-lg font-extrabold mt-1 ${color}`}>{val ?? 0}</div>
+                    <div className={`text-base font-extrabold mt-1 ${color}`}>{val ?? 0}</div>
                   </div>
                 ))}
               </div>
+
+              {s.measuredResponseCount > 0 && (
+                <div className="bg-indigo-50 border border-indigo-200 rounded-xl px-4 py-2.5 text-xs text-indigo-900 flex flex-wrap gap-4">
+                  <span><strong>Actual Dispatch Response Analytics (Request Submitted → Driver Accepted):</strong></span>
+                  <span>Average: <strong>{s.avgResponseMinutes} min</strong></span>
+                  <span>Fastest: <strong>{s.minResponseMinutes} min</strong></span>
+                  <span>Max: <strong>{s.maxResponseMinutes} min</strong></span>
+                  <span>Sample Size: <strong>{s.measuredResponseCount} accepted requests</strong></span>
+                </div>
+              )}
 
               <div className="grid lg:grid-cols-2 gap-6">
                 <div className="bg-white rounded-2xl border border-slate-200 p-5">
@@ -343,38 +658,158 @@ export default function AdminPortal() {
             </div>
           )}
 
-          {/* LIVE MONITORING MAP */}
+          {/* INDORE LIVE MONITORING MAP */}
           {activeTab === 'monitor' && (
             <div className="space-y-4">
-              <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-2">
+              <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="font-extrabold text-lg text-slate-900">Live Fleet, Active SOS & Hospital Monitor (DEMO DATA)</h2>
+                  <h2 className="font-extrabold text-lg text-slate-900">{t('admin.liveMonitorTitle')}</h2>
                   <p className="text-xs text-slate-500">
-                    Blue: Available • Amber: Busy • Slate: Offline • Green Pin: Hospitals • Red Pin: Active SOS
+                    Indore Live View • Blue: Available • Amber: Busy • Slate: Offline • Green Pin: Hospitals • Red Pin: Active Pickups
                   </p>
                 </div>
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <select
+                    value={ambStatusFilter}
+                    onChange={(e) => setAmbStatusFilter(e.target.value)}
+                    className="rounded-lg border border-slate-300 px-2.5 py-1.5 font-semibold"
+                  >
+                    <option value="All">All Ambulances ({monitor.ambulances?.length || 0})</option>
+                    <option value="Available">Available Only</option>
+                    <option value="Busy">Busy Only</option>
+                    <option value="Offline">Offline Only</option>
+                  </select>
+                  <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 font-semibold cursor-pointer">
+                    <input type="checkbox" checked={showHospitalsOnMap} onChange={(e) => setShowHospitalsOnMap(e.target.checked)} />
+                    Hospitals ({monitor.hospitals?.length || 0})
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 font-semibold cursor-pointer">
+                    <input type="checkbox" checked={showRequestsOnMap} onChange={(e) => setShowRequestsOnMap(e.target.checked)} />
+                    Active Requests ({monitor.activeRequests?.length || 0})
+                  </label>
+                </div>
               </div>
-              <AmbulanceMap
-                center={[28.6139, 77.209]}
-                ambulances={monitor.ambulances}
-                hospitals={monitor.hospitals}
-                pickupLocation={
-                  monitor.activeRequests[0]?.pickupLocation?.coordinates
-                    ? {
-                        lat: monitor.activeRequests[0].pickupLocation.coordinates[1],
-                        lng: monitor.activeRequests[0].pickupLocation.coordinates[0],
-                      }
-                    : null
-                }
-                height="460px"
-              />
+
+              <div className="grid lg:grid-cols-3 gap-4">
+                <div className="lg:col-span-2">
+                  <AmbulanceMap
+                    center={[22.7196, 75.8577]}
+                    zoom={12}
+                    ambulances={filteredAmbulances}
+                    hospitals={showHospitalsOnMap ? monitor.hospitals : []}
+                    pickupLocation={
+                      showRequestsOnMap && monitor.activeRequests[0]?.pickupLocation?.coordinates
+                        ? {
+                            lat: monitor.activeRequests[0].pickupLocation.coordinates[1],
+                            lng: monitor.activeRequests[0].pickupLocation.coordinates[0],
+                          }
+                        : null
+                    }
+                    pickupAddress={monitor.activeRequests[0]?.pickupAddress}
+                    extraRoutes={activeTripRoutes}
+                    onSelectMarker={(item) => setSelectedMarker(item)}
+                    height="480px"
+                  />
+                </div>
+
+                {/* Clickable Marker Detail & Active Dispatch Panel */}
+                <div className="space-y-4">
+                  <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5 text-xs">
+                    <div className="flex items-center justify-between">
+                      <h3 className="font-bold text-sm text-slate-900">Selected Map Details</h3>
+                      {selectedMarker && (
+                        <button type="button" onClick={() => setSelectedMarker(null)} className="text-slate-400 hover:text-slate-700">
+                          <X className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                    {!selectedMarker ? (
+                      <p className="text-slate-500">Click any ambulance or hospital marker on the map to inspect details.</p>
+                    ) : selectedMarker.kind === 'ambulance' ? (
+                      <div className="space-y-1.5">
+                        <div className="font-bold text-sm text-[#3949AB]">{selectedMarker.data.registrationNumber} ({selectedMarker.data.type})</div>
+                        <div>Model: {selectedMarker.data.modelName}</div>
+                        <div>City: {selectedMarker.data.city || 'Indore'}</div>
+                        <div>Status: <strong>{selectedMarker.data.status}</strong></div>
+                        <div>Driver: {selectedMarker.data.driverId?.fullName || 'Unassigned'} ({selectedMarker.data.driverId?.phone || 'N/A'})</div>
+                        <div>Driver Rating: {selectedMarker.data.driverId?.ratingAverage?.toFixed(1) || '0'}★</div>
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        <div className="font-bold text-sm text-teal-700">{selectedMarker.data.hospitalName}</div>
+                        <div>Category: <strong>{selectedMarker.data.category}</strong> • {selectedMarker.data.city || 'Indore'}</div>
+                        <div>Address: {selectedMarker.data.address}</div>
+                        <div>Registration Verification: <strong>{selectedMarker.data.verificationStatus}</strong></div>
+                        <div>Rating: {selectedMarker.data.ratingAverage?.toFixed(1) || '0'}★</div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2 max-h-72 overflow-y-auto text-xs">
+                    <h3 className="font-bold text-sm text-slate-900">Active Requests & Trips ({monitor.activeRequests?.length || 0})</h3>
+                    {(monitor.activeRequests || []).length === 0 ? (
+                      <p className="text-slate-500">No active requests right now.</p>
+                    ) : (
+                      monitor.activeRequests.map((r) => (
+                        <div key={r._id} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-0.5">
+                          <div className="font-bold text-slate-900">{r.requestCode} — {r.bookingType} ({r.priority})</div>
+                          <div className="text-slate-600">{r.emergencyType} • {r.pickupAddress}</div>
+                          <div className="text-[#3949AB] font-semibold">
+                            Status: {r.status} {r.assignedAmbulanceId ? `• ${r.assignedAmbulanceId.registrationNumber}` : ''}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </div>
             </div>
           )}
 
-          {/* USERS MANAGEMENT */}
+          {/* USERS MANAGEMENT (FULL CRUD) */}
           {activeTab === 'users' && (
             <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
-              <h2 className="font-extrabold text-lg text-slate-900">Registered Users Management</h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-extrabold text-lg text-slate-900">Registered Users Management</h2>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setUserModal({
+                        open: true,
+                        mode: 'create',
+                        id: null,
+                        fullName: '',
+                        phone: '',
+                        email: '',
+                        password: '',
+                        address: 'Vijay Nagar, Indore, MP',
+                        bloodGroup: 'O+',
+                        gender: 'Male',
+                        accountVerified: true,
+                      })
+                    }
+                    className="px-3.5 py-2 rounded-xl bg-[#3949AB] text-white text-xs font-bold inline-flex items-center gap-1"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Add User
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const { data } = await api.post('/admin/seed-external-demo');
+                        addToast(`${data.message} (${(data.sourcesUsed || []).join(', ')})`, 'success');
+                        loadAll();
+                      } catch (err) {
+                        addToast(err.message, 'error');
+                      }
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-[#3949AB] border border-indigo-200 text-xs font-bold"
+                  >
+                    + Import Profiles (RandomUser / FakerAPI)
+                  </button>
+                </div>
+              </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-xs text-left">
                   <thead className="bg-slate-50 text-slate-600 uppercase">
@@ -383,13 +818,16 @@ export default function AdminPortal() {
                       <th className="p-3">Contact</th>
                       <th className="p-3">Aadhaar (Masked)</th>
                       <th className="p-3">Status</th>
-                      <th className="p-3">Action</th>
+                      <th className="p-3">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {users.map((u) => (
                       <tr key={u._id}>
-                        <td className="p-3 font-bold">{u.fullName}</td>
+                        <td className="p-3 font-bold">
+                          {u.fullName}
+                          <div className="text-[10px] font-normal text-slate-500">{u.bloodGroup} • {u.accountVerified ? 'Verified' : 'Unverified'}</div>
+                        </td>
                         <td className="p-3">{u.email} • {u.phone}</td>
                         <td className="p-3">{u.aadhaar?.maskedNumber || 'None'} ({u.aadhaar?.verificationStatus})</td>
                         <td className="p-3">
@@ -397,13 +835,40 @@ export default function AdminPortal() {
                             {u.status}
                           </span>
                         </td>
-                        <td className="p-3">
+                        <td className="p-3 flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setUserModal({
+                                open: true,
+                                mode: 'edit',
+                                id: u._id,
+                                fullName: u.fullName || '',
+                                phone: u.phone || '',
+                                email: u.email || '',
+                                password: '',
+                                address: u.address || '',
+                                bloodGroup: u.bloodGroup || 'Unknown',
+                                gender: u.gender || 'Male',
+                                accountVerified: Boolean(u.accountVerified),
+                              })
+                            }
+                            className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800 font-bold inline-flex items-center gap-1"
+                          >
+                            <Pencil className="w-3 h-3" /> Edit
+                          </button>
+                          <button type="button" onClick={() => toggleUserVerify(u)} className="px-2.5 py-1 rounded-lg bg-indigo-50 text-[#3949AB] font-bold">
+                            {u.accountVerified ? 'Unverify' : 'Verify'}
+                          </button>
                           <button
                             type="button"
                             onClick={() => toggleUserStatus(u)}
-                            className={`px-3 py-1 rounded-lg font-bold ${u.status === 'active' ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-700'}`}
+                            className={`px-2.5 py-1 rounded-lg font-bold ${u.status === 'active' ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-700'}`}
                           >
                             {u.status === 'active' ? 'Suspend' : 'Reactivate'}
+                          </button>
+                          <button type="button" onClick={() => deleteUser(u)} className="px-2.5 py-1 rounded-lg bg-red-50 text-red-700 font-bold inline-flex items-center gap-1">
+                            <Trash2 className="w-3 h-3" /> Delete
                           </button>
                         </td>
                       </tr>
@@ -414,17 +879,40 @@ export default function AdminPortal() {
             </div>
           )}
 
-          {/* DRIVERS & AMBULANCE FLEET */}
+          {/* DRIVERS & AMBULANCE FLEET (FULL CRUD) */}
           {activeTab === 'drivers' && (
             <div className="space-y-6">
               <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
-                <h2 className="font-extrabold text-lg text-slate-900">Driver Verification & Moderation</h2>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="font-extrabold text-lg text-slate-900">Driver Verification & Management</h2>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDriverModal({
+                        open: true,
+                        mode: 'create',
+                        id: null,
+                        fullName: '',
+                        phone: '',
+                        email: '',
+                        password: '',
+                        drivingLicenceNumber: '',
+                        address: 'Indore, Madhya Pradesh',
+                        ambulanceId: '',
+                        verificationStatus: 'Approved',
+                      })
+                    }
+                    className="px-3.5 py-2 rounded-xl bg-[#3949AB] text-white text-xs font-bold inline-flex items-center gap-1"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Add Driver
+                  </button>
+                </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs text-left">
                     <thead className="bg-slate-50 uppercase text-slate-600">
                       <tr>
                         <th className="p-3">Driver</th>
-                        <th className="p-3">DL & RC Docs</th>
+                        <th className="p-3">DL & Assigned Ambulance</th>
                         <th className="p-3">Verification</th>
                         <th className="p-3">Rating / Warnings</th>
                         <th className="p-3">Actions</th>
@@ -439,7 +927,7 @@ export default function AdminPortal() {
                           </td>
                           <td className="p-3">
                             <div>DL: <strong>{d.drivingLicenceNumber}</strong></div>
-                            <div className="text-slate-500">{d.drivingLicenceDoc} | {d.vehicleRcDoc}</div>
+                            <div className="text-slate-500">{d.ambulanceId?.registrationNumber || 'No vehicle'} ({d.ambulanceId?.type || '-'})</div>
                           </td>
                           <td className="p-3">
                             <span className={`px-2 py-0.5 rounded-full font-bold ${d.verificationStatus === 'Approved' ? 'bg-emerald-100 text-emerald-800' : d.verificationStatus === 'Rejected' ? 'bg-red-100 text-red-800' : 'bg-amber-100 text-amber-800'}`}>
@@ -448,11 +936,33 @@ export default function AdminPortal() {
                           </td>
                           <td className="p-3">{d.ratingAverage?.toFixed(1) || '0'}★ • Warn: {d.warningsCount} (₹{d.finesTotal})</td>
                           <td className="p-3 flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDriverModal({
+                                  open: true,
+                                  mode: 'edit',
+                                  id: d._id,
+                                  fullName: d.fullName || '',
+                                  phone: d.phone || '',
+                                  email: d.email || '',
+                                  password: '',
+                                  drivingLicenceNumber: d.drivingLicenceNumber || '',
+                                  address: d.address || '',
+                                  ambulanceId: d.ambulanceId?._id || '',
+                                  verificationStatus: d.verificationStatus || 'Approved',
+                                })
+                              }
+                              className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800 font-bold"
+                            >
+                              Edit
+                            </button>
                             <button onClick={() => verifyDriver(d._id, 'Approved')} className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold">Approve</button>
-                            <button onClick={() => verifyDriver(d._id, 'Rejected')} className="px-2.5 py-1 rounded-lg bg-red-50 text-red-700 font-bold">Reject</button>
+                            <button onClick={() => verifyDriver(d._id, 'Rejected')} className="px-2.5 py-1 rounded-lg bg-amber-100 text-amber-800 font-bold">Reject</button>
                             <button onClick={() => toggleDriverSuspend(d)} className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800 font-bold">
                               {d.status === 'active' ? 'Suspend' : 'Reactivate'}
                             </button>
+                            <button onClick={() => deleteDriver(d)} className="px-2.5 py-1 rounded-lg bg-red-50 text-red-700 font-bold">Delete</button>
                           </td>
                         </tr>
                       ))}
@@ -461,35 +971,150 @@ export default function AdminPortal() {
                 </div>
               </div>
 
-              <form onSubmit={addAmbulance} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
-                <h3 className="font-bold text-sm text-slate-900">Add New Ambulance Record</h3>
-                <div className="grid sm:grid-cols-5 gap-2.5 text-xs">
-                  <input required placeholder="Reg No (DL-01-AMB-2001)" value={newAmb.registrationNumber} onChange={(e) => setNewAmb((a) => ({ ...a, registrationNumber: e.target.value }))} className="rounded-lg border px-3 py-2" />
-                  <select value={newAmb.type} onChange={(e) => setNewAmb((a) => ({ ...a, type: e.target.value }))} className="rounded-lg border px-3 py-2">
-                    <option value="BLS">BLS</option>
-                    <option value="ALS">ALS</option>
-                  </select>
-                  <input required placeholder="Model Name" value={newAmb.modelName} onChange={(e) => setNewAmb((a) => ({ ...a, modelName: e.target.value }))} className="rounded-lg border px-3 py-2" />
-                  <input placeholder="Lat" value={newAmb.lat} onChange={(e) => setNewAmb((a) => ({ ...a, lat: e.target.value }))} className="rounded-lg border px-3 py-2" />
-                  <button type="submit" className="rounded-lg bg-[#3949AB] text-white font-bold px-3 py-2">Add Ambulance</button>
-                </div>
-              </form>
-            </div>
-          )}
-
-          {/* HOSPITALS MANAGEMENT */}
-          {activeTab === 'hospitals' && (
-            <div className="space-y-6">
               <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
-                <h2 className="font-extrabold text-lg text-slate-900">Hospitals Verification & Facilities</h2>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="font-extrabold text-lg text-slate-900">Indore & Fleet Ambulances ({driversData.ambulances?.length || 0})</h2>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAmbModal({
+                        open: true,
+                        mode: 'create',
+                        id: null,
+                        registrationNumber: '',
+                        type: 'BLS',
+                        modelName: 'Force Traveller Ambulance',
+                        city: 'Indore',
+                        status: 'Offline',
+                        allowBlsFallback: false,
+                        verificationStatus: 'Approved',
+                        driverId: '',
+                        lat: '22.7196',
+                        lng: '75.8577',
+                        equipment: { oxygenCylinder: true, defibrillator: false, stretcher: true, ventilator: false, firstAid: true },
+                      })
+                    }
+                    className="px-3.5 py-2 rounded-xl bg-[#3949AB] text-white text-xs font-bold inline-flex items-center gap-1"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Add Ambulance
+                  </button>
+                </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs text-left">
                     <thead className="bg-slate-50 uppercase text-slate-600">
                       <tr>
-                        <th className="p-3">Hospital</th>
-                        <th className="p-3">Reg & Docs</th>
-                        <th className="p-3">Facilities (DEMO)</th>
-                        <th className="p-3">Verification</th>
+                        <th className="p-3">Reg Number & Model</th>
+                        <th className="p-3">Category & City</th>
+                        <th className="p-3">Equipment</th>
+                        <th className="p-3">Assigned Driver</th>
+                        <th className="p-3">Status</th>
+                        <th className="p-3">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {(driversData.ambulances || []).map((a) => (
+                        <tr key={a._id}>
+                          <td className="p-3">
+                            <div className="font-bold">{a.registrationNumber}</div>
+                            <div className="text-slate-500">{a.modelName}</div>
+                          </td>
+                          <td className="p-3">
+                            <span className={`px-2 py-0.5 rounded-full font-bold ${a.type === 'ALS' ? 'bg-red-100 text-red-800' : 'bg-blue-100 text-blue-800'}`}>
+                              {a.type}
+                            </span>
+                            <div className="text-[10px] text-slate-500 mt-0.5">{a.city || 'Indore'} {a.allowBlsFallback ? '• BLS Fallback OK' : ''}</div>
+                          </td>
+                          <td className="p-3 text-[11px] text-slate-600">
+                            {Object.entries(a.equipment || {})
+                              .filter(([k, v]) => typeof v === 'boolean' && v && k !== 'otherEquipment')
+                              .map(([k]) => k)
+                              .join(', ') || 'Basic'}
+                          </td>
+                          <td className="p-3">{a.driverId?.fullName || 'Unassigned'}</td>
+                          <td className="p-3 font-bold">{a.status} ({a.verificationStatus || 'Approved'})</td>
+                          <td className="p-3 flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setAmbModal({
+                                  open: true,
+                                  mode: 'edit',
+                                  id: a._id,
+                                  registrationNumber: a.registrationNumber || '',
+                                  type: a.type || 'BLS',
+                                  modelName: a.modelName || '',
+                                  city: a.city || 'Indore',
+                                  status: a.status || 'Offline',
+                                  allowBlsFallback: Boolean(a.allowBlsFallback),
+                                  verificationStatus: a.verificationStatus || 'Approved',
+                                  driverId: a.driverId?._id || '',
+                                  lat: String(a.location?.coordinates?.[1] ?? 22.7196),
+                                  lng: String(a.location?.coordinates?.[0] ?? 75.8577),
+                                  equipment: {
+                                    oxygenCylinder: Boolean(a.equipment?.oxygenCylinder),
+                                    defibrillator: Boolean(a.equipment?.defibrillator),
+                                    stretcher: Boolean(a.equipment?.stretcher),
+                                    ventilator: Boolean(a.equipment?.ventilator),
+                                    firstAid: Boolean(a.equipment?.firstAid),
+                                  },
+                                })
+                              }
+                              className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800 font-bold"
+                            >
+                              Edit
+                            </button>
+                            <button onClick={() => deleteAmbulance(a)} className="px-2.5 py-1 rounded-lg bg-red-50 text-red-700 font-bold">Delete</button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* HOSPITALS & FACILITIES MANAGEMENT (FULL CRUD + INDEPENDENT VERIFICATION) */}
+          {activeTab === 'hospitals' && (
+            <div className="space-y-6">
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-extrabold text-lg text-slate-900">Hospitals Verification & Facilities Review</h2>
+                    <p className="text-xs text-slate-500">Hospital Registration Approval is distinct from Independent Facility Verification.</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setHospModal({
+                        open: true,
+                        mode: 'create',
+                        id: null,
+                        hospitalName: '',
+                        registrationNumber: '',
+                        category: 'Private',
+                        address: '',
+                        city: 'Indore',
+                        contactNumber: '',
+                        email: '',
+                        representativeName: '',
+                        lat: '22.7196',
+                        lng: '75.8577',
+                      })
+                    }
+                    className="px-3.5 py-2 rounded-xl bg-[#3949AB] text-white text-xs font-bold inline-flex items-center gap-1"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Add Hospital
+                  </button>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs text-left">
+                    <thead className="bg-slate-50 uppercase text-slate-600">
+                      <tr>
+                        <th className="p-3">Hospital & Source</th>
+                        <th className="p-3">Facilities & Staff Update</th>
+                        <th className="p-3">Facility Verification</th>
+                        <th className="p-3">Account Verification</th>
                         <th className="p-3">Actions</th>
                       </tr>
                     </thead>
@@ -498,21 +1123,141 @@ export default function AdminPortal() {
                         <tr key={h._id}>
                           <td className="p-3">
                             <div className="font-bold">{h.hospitalName}</div>
-                            <div className="text-slate-500">{h.category} • {h.ratingAverage?.toFixed(1) || '0'}★</div>
-                          </td>
-                          <td className="p-3">{h.registrationNumber}<div className="text-slate-500">{(h.supportingDocs || []).join(', ')}</div></td>
-                          <td className="p-3">
-                            ER: {h.facility?.emergencyBeds?.available ?? 0} | ICU: {h.facility?.icuBeds?.available ?? 0}
-                            <div className="text-[10px] text-slate-400">Updated: {h.facility?.lastUpdatedAt ? new Date(h.facility.lastUpdatedAt).toLocaleString() : 'N/A'}</div>
+                            <div className="text-slate-500">{h.category} • {h.city || 'Indore'} • {h.registrationNumber}</div>
+                            <div className="text-[10px] text-slate-400">{h.dataSource || 'Hospital Portal'}</div>
                           </td>
                           <td className="p-3">
-                            <span className={`px-2 py-0.5 rounded-full font-bold ${h.verificationStatus === 'Approved' ? 'bg-emerald-100 text-emerald-800' : h.verificationStatus === 'Rejected' ? 'bg-red-100 text-red-800' : 'bg-amber-100 text-amber-800'}`}>
-                              {h.verificationStatus}
+                            <div>ER: {h.facility?.emergencyBeds?.available ?? 0}/{h.facility?.emergencyBeds?.total ?? 0} | ICU: {h.facility?.icuBeds?.available ?? 0}/{h.facility?.icuBeds?.total ?? 0} | Vent: {h.facility?.ventilators?.available ?? 0}</div>
+                            <div className="text-[10px] text-slate-500">
+                              By: {h.facility?.updatedByStaffName || 'N/A'} ({h.facility?.updatedByStaffRole || '-'}) • {h.facility?.lastUpdatedAt ? new Date(h.facility.lastUpdatedAt).toLocaleString() : 'N/A'}
+                            </div>
+                          </td>
+                          <td className="p-3 space-y-1">
+                            <span
+                              className={`inline-block px-2 py-0.5 rounded-full font-bold ${
+                                h.facility?.facilityVerificationStatus === 'Verified by Admin'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : h.facility?.facilityVerificationStatus === 'Flagged for Review'
+                                  ? 'bg-red-100 text-red-800'
+                                  : 'bg-amber-100 text-amber-800'
+                              }`}
+                            >
+                              {h.facility?.facilityVerificationStatus || 'Pending Verification'}
+                            </span>
+                            {h.facility?.flagReason && <div className="text-[10px] text-red-700">{h.facility.flagReason}</div>}
+                          </td>
+                          <td className="p-3">
+                            <span className={`inline-block whitespace-nowrap px-2 py-0.5 rounded-full font-bold ${h.verificationStatus === 'Approved' ? 'bg-emerald-100 text-emerald-800' : h.verificationStatus === 'Rejected' ? 'bg-red-100 text-red-800' : 'bg-amber-100 text-amber-800'}`}>
+                              {h.verificationStatus} ({h.status})
                             </span>
                           </td>
-                          <td className="p-3 flex gap-1.5">
+                          <td className="p-3 flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setHospModal({
+                                  open: true,
+                                  mode: 'edit',
+                                  id: h._id,
+                                  hospitalName: h.hospitalName || '',
+                                  registrationNumber: h.registrationNumber || '',
+                                  category: h.category || 'Private',
+                                  address: h.address || '',
+                                  city: h.city || 'Indore',
+                                  contactNumber: h.contactNumber || '',
+                                  email: h.email || '',
+                                  representativeName: h.authorisedRepresentative?.name || '',
+                                  lat: String(h.location?.coordinates?.[1] ?? 22.7196),
+                                  lng: String(h.location?.coordinates?.[0] ?? 75.8577),
+                                })
+                              }
+                              className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800 font-bold"
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setFacModal({
+                                  open: true,
+                                  hospitalId: h._id,
+                                  hospitalName: h.hospitalName,
+                                  emergencyDepartmentOpen: Boolean(h.facility?.emergencyDepartmentOpen ?? true),
+                                  emergencyBedsAvailable: h.facility?.emergencyBeds?.available ?? 0,
+                                  emergencyBedsTotal: h.facility?.emergencyBeds?.total ?? 0,
+                                  icuBedsAvailable: h.facility?.icuBeds?.available ?? 0,
+                                  icuBedsTotal: h.facility?.icuBeds?.total ?? 0,
+                                  ventilatorsAvailable: h.facility?.ventilators?.available ?? 0,
+                                  ventilatorsTotal: h.facility?.ventilators?.total ?? 0,
+                                  traumaCare: Boolean(h.facility?.traumaCare),
+                                  cardiacCare: Boolean(h.facility?.cardiacCare),
+                                  maternityCare: Boolean(h.facility?.maternityCare),
+                                  updateHistory: h.facility?.updateHistory || [],
+                                })
+                              }
+                              className="px-2.5 py-1 rounded-lg bg-teal-50 text-teal-800 font-bold"
+                            >
+                              Facilities
+                            </button>
+                            <button onClick={() => verifyFacilitiesStatus(h._id, 'Verified by Admin')} className="px-2.5 py-1 rounded-lg bg-indigo-50 text-[#3949AB] font-bold inline-flex items-center gap-1">
+                              <ShieldCheck className="w-3 h-3" /> Verify Fac
+                            </button>
                             <button onClick={() => verifyHospital(h._id, 'Approved')} className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold">Approve</button>
-                            <button onClick={() => verifyHospital(h._id, 'Rejected')} className="px-2.5 py-1 rounded-lg bg-red-50 text-red-700 font-bold">Reject</button>
+                            <button onClick={() => verifyHospital(h._id, 'Rejected')} className="px-2.5 py-1 rounded-lg bg-amber-100 text-amber-800 font-bold">Reject</button>
+                            <button onClick={() => toggleHospitalStatus(h)} className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800 font-bold">
+                              {h.status === 'active' ? 'Suspend' : 'Reactivate'}
+                            </button>
+                            <button onClick={() => deleteHospital(h)} className="px-2.5 py-1 rounded-lg bg-red-50 text-red-700 font-bold">Delete</button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* EMERGENCY REQUESTS, TRIPS & NOTIFICATIONS MANAGEMENT */}
+          {activeTab === 'records' && (
+            <div className="space-y-6">
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+                <h2 className="font-extrabold text-lg text-slate-900">Emergency & Normal Requests ({recordsData.requests?.length || 0})</h2>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs text-left">
+                    <thead className="bg-slate-50 uppercase text-slate-600">
+                      <tr>
+                        <th className="p-3">Code & Mode</th>
+                        <th className="p-3">Patient & Category</th>
+                        <th className="p-3">Pickup</th>
+                        <th className="p-3">Status & Assigned</th>
+                        <th className="p-3">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {(recordsData.requests || []).map((req) => (
+                        <tr key={req._id}>
+                          <td className="p-3 font-bold">{req.requestCode} ({req.bookingType})</td>
+                          <td className="p-3">{req.patientName} • {req.emergencyType} ({req.ambulancePreference})</td>
+                          <td className="p-3">{req.pickupAddress}</td>
+                          <td className="p-3 font-semibold">{req.status} {req.assignedAmbulanceId ? `• ${req.assignedAmbulanceId.registrationNumber}` : ''}</td>
+                          <td className="p-3">
+                            {req.status !== 'Completed' && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  askConfirm('Archive Request', `Archive non-completed request ${req.requestCode}?`, async () => {
+                                    await api.delete(`/admin/requests/${req._id}`);
+                                    addToast('Request archived.', 'success');
+                                    setConfirmState((c) => ({ ...c, open: false }));
+                                    loadAll();
+                                  })
+                                }
+                                className="px-2.5 py-1 rounded-lg bg-red-50 text-red-700 font-bold"
+                              >
+                                Archive
+                              </button>
+                            )}
                           </td>
                         </tr>
                       ))}
@@ -521,22 +1266,33 @@ export default function AdminPortal() {
                 </div>
               </div>
 
-              <form onSubmit={addHospital} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
-                <h3 className="font-bold text-sm text-slate-900">Add Hospital Directly (Auto-Approved)</h3>
-                <div className="grid sm:grid-cols-4 gap-2.5 text-xs">
-                  <input required placeholder="Hospital Name" value={newHosp.hospitalName} onChange={(e) => setNewHosp((h) => ({ ...h, hospitalName: e.target.value }))} className="rounded-lg border px-3 py-2" />
-                  <input required placeholder="Reg Number" value={newHosp.registrationNumber} onChange={(e) => setNewHosp((h) => ({ ...h, registrationNumber: e.target.value }))} className="rounded-lg border px-3 py-2" />
-                  <select value={newHosp.category} onChange={(e) => setNewHosp((h) => ({ ...h, category: e.target.value }))} className="rounded-lg border px-3 py-2">
-                    <option value="Private">Private</option>
-                    <option value="Government">Government</option>
-                  </select>
-                  <input required placeholder="Address" value={newHosp.address} onChange={(e) => setNewHosp((h) => ({ ...h, address: e.target.value }))} className="rounded-lg border px-3 py-2" />
-                  <input required placeholder="Phone" value={newHosp.contactNumber} onChange={(e) => setNewHosp((h) => ({ ...h, contactNumber: e.target.value }))} className="rounded-lg border px-3 py-2" />
-                  <input required type="email" placeholder="Email" value={newHosp.email} onChange={(e) => setNewHosp((h) => ({ ...h, email: e.target.value }))} className="rounded-lg border px-3 py-2" />
-                  <input required placeholder="Rep Name" value={newHosp.representativeName} onChange={(e) => setNewHosp((h) => ({ ...h, representativeName: e.target.value }))} className="rounded-lg border px-3 py-2" />
-                  <button type="submit" className="rounded-lg bg-[#3949AB] text-white font-bold px-3 py-2">Add Hospital</button>
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+                <h2 className="font-extrabold text-lg text-slate-900">Trip History (Preserved Audit Records)</h2>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs text-left">
+                    <thead className="bg-slate-50 uppercase text-slate-600">
+                      <tr>
+                        <th className="p-3">Trip Code</th>
+                        <th className="p-3">Patient</th>
+                        <th className="p-3">Driver & Ambulance</th>
+                        <th className="p-3">Hospital</th>
+                        <th className="p-3">Current Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {(recordsData.trips || []).map((tr) => (
+                        <tr key={tr._id}>
+                          <td className="p-3 font-bold">{tr.tripCode}</td>
+                          <td className="p-3">{tr.userId?.fullName || 'N/A'}</td>
+                          <td className="p-3">{tr.driverId?.fullName || '-'} ({tr.ambulanceId?.registrationNumber || '-'})</td>
+                          <td className="p-3">{tr.hospitalId?.hospitalName || 'Pending Assignment'}</td>
+                          <td className="p-3 font-semibold text-indigo-700">{tr.currentStatus}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
-              </form>
+              </div>
             </div>
           )}
 
@@ -591,13 +1347,29 @@ export default function AdminPortal() {
                           </div>
                         )}
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setComplaintAction({ open: true, item: c, status: 'Resolved', remarks: '', issueWarning: false, fineAmount: 0, suspendTarget: false })}
-                        className="px-3.5 py-2 rounded-xl bg-[#3949AB] text-white font-bold"
-                      >
-                        Investigate / Act
-                      </button>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setComplaintAction({ open: true, item: c, status: 'Resolved', remarks: '', issueWarning: false, fineAmount: 0, suspendTarget: false })}
+                          className="px-3.5 py-2 rounded-xl bg-[#3949AB] text-white font-bold"
+                        >
+                          Investigate / Act
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            askConfirm('Delete Complaint', `Delete complaint ${c.complaintCode}?`, async () => {
+                              await api.delete(`/admin/complaints/${c._id}`);
+                              addToast('Complaint deleted.', 'success');
+                              setConfirmState((st) => ({ ...st, open: false }));
+                              loadAll();
+                            })
+                          }
+                          className="px-3 py-2 rounded-xl bg-red-50 text-red-700 font-bold"
+                        >
+                          Delete
+                        </button>
+                      </div>
                     </div>
                   ))
                 )}
@@ -765,10 +1537,23 @@ export default function AdminPortal() {
           {activeTab === 'notifications' && (
             <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-3">
               <h2 className="font-extrabold text-lg text-slate-900">{t('nav.notifications')}</h2>
-              {notifications.map((n) => (
-                <div key={n._id} className="p-3.5 rounded-xl border border-slate-200 text-xs">
-                  <div className="font-bold">{n.title}</div>
-                  <p className="text-slate-600">{n.message}</p>
+              {(recordsData.notifications || notifications).map((n) => (
+                <div key={n._id} className="p-3.5 rounded-xl border border-slate-200 text-xs flex items-center justify-between gap-2">
+                  <div>
+                    <div className="font-bold">{n.title}</div>
+                    <p className="text-slate-600">{n.message}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await api.delete(`/admin/notifications/${n._id}`);
+                      addToast('Notification removed.', 'info');
+                      loadAll();
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-red-50 text-red-700 font-bold"
+                  >
+                    Delete
+                  </button>
                 </div>
               ))}
             </div>
@@ -781,9 +1566,201 @@ export default function AdminPortal() {
               <div><strong>Name:</strong> {account?.fullName}</div>
               <div><strong>Email:</strong> {account?.email}</div>
               <div><strong>Department:</strong> {account?.department}</div>
-              <div><strong>Aadhaar (Masked Demo):</strong> {account?.aadhaar?.maskedNumber || 'N/A'} ({account?.aadhaar?.verificationStatus})</div>
+              <div><strong>Aadhaar (Masked):</strong> {account?.aadhaar?.maskedNumber || 'N/A'} ({account?.aadhaar?.verificationStatus})</div>
             </div>
           )}
+        </div>
+      )}
+
+      {/* User Create/Edit Modal */}
+      {userModal.open && (
+        <div className="fixed inset-0 z-[9990] bg-slate-900/50 flex items-center justify-center p-4">
+          <form onSubmit={saveUserModal} className="bg-white rounded-2xl max-w-md w-full p-6 space-y-3 shadow-2xl text-xs">
+            <h3 className="font-bold text-base text-slate-900">{userModal.mode === 'create' ? 'Add New User' : 'Edit User'}</h3>
+            <input required placeholder="Full Name" value={userModal.fullName} onChange={(e) => setUserModal((m) => ({ ...m, fullName: e.target.value }))} className="w-full rounded-xl border px-3 py-2" />
+            <div className="grid grid-cols-2 gap-2">
+              <input required placeholder="Phone" value={userModal.phone} onChange={(e) => setUserModal((m) => ({ ...m, phone: e.target.value }))} className="rounded-xl border px-3 py-2" />
+              <input required type="email" placeholder="Email" value={userModal.email} onChange={(e) => setUserModal((m) => ({ ...m, email: e.target.value }))} className="rounded-xl border px-3 py-2" />
+            </div>
+            {userModal.mode === 'create' && (
+              <input type="password" placeholder="Password (default Pass@1234)" value={userModal.password} onChange={(e) => setUserModal((m) => ({ ...m, password: e.target.value }))} className="w-full rounded-xl border px-3 py-2" />
+            )}
+            <input placeholder="Address" value={userModal.address} onChange={(e) => setUserModal((m) => ({ ...m, address: e.target.value }))} className="w-full rounded-xl border px-3 py-2" />
+            <div className="grid grid-cols-2 gap-2">
+              <select value={userModal.bloodGroup} onChange={(e) => setUserModal((m) => ({ ...m, bloodGroup: e.target.value }))} className="rounded-xl border px-3 py-2">
+                {['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-', 'Unknown'].map((b) => <option key={b} value={b}>{b}</option>)}
+              </select>
+              <select value={userModal.gender} onChange={(e) => setUserModal((m) => ({ ...m, gender: e.target.value }))} className="rounded-xl border px-3 py-2">
+                {['Male', 'Female', 'Other', 'Prefer not to say'].map((g) => <option key={g} value={g}>{g}</option>)}
+              </select>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setUserModal((m) => ({ ...m, open: false }))} className="px-4 py-2 rounded-xl border font-semibold">Cancel</button>
+              <button type="submit" className="px-4 py-2 rounded-xl bg-[#3949AB] text-white font-bold">Save User</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Driver Create/Edit Modal */}
+      {driverModal.open && (
+        <div className="fixed inset-0 z-[9990] bg-slate-900/50 flex items-center justify-center p-4">
+          <form onSubmit={saveDriverModal} className="bg-white rounded-2xl max-w-md w-full p-6 space-y-3 shadow-2xl text-xs">
+            <h3 className="font-bold text-base text-slate-900">{driverModal.mode === 'create' ? 'Add Driver' : 'Edit Driver'}</h3>
+            <input required placeholder="Full Name" value={driverModal.fullName} onChange={(e) => setDriverModal((m) => ({ ...m, fullName: e.target.value }))} className="w-full rounded-xl border px-3 py-2" />
+            <div className="grid grid-cols-2 gap-2">
+              <input required placeholder="Phone" value={driverModal.phone} onChange={(e) => setDriverModal((m) => ({ ...m, phone: e.target.value }))} className="rounded-xl border px-3 py-2" />
+              <input required type="email" placeholder="Email" value={driverModal.email} onChange={(e) => setDriverModal((m) => ({ ...m, email: e.target.value }))} className="rounded-xl border px-3 py-2" />
+            </div>
+            <input required placeholder="Driving Licence Number (e.g. MP-09-202605)" value={driverModal.drivingLicenceNumber} onChange={(e) => setDriverModal((m) => ({ ...m, drivingLicenceNumber: e.target.value }))} className="w-full rounded-xl border px-3 py-2" />
+            <input placeholder="Address" value={driverModal.address} onChange={(e) => setDriverModal((m) => ({ ...m, address: e.target.value }))} className="w-full rounded-xl border px-3 py-2" />
+            {driverModal.mode === 'edit' && (
+              <select value={driverModal.ambulanceId} onChange={(e) => setDriverModal((m) => ({ ...m, ambulanceId: e.target.value }))} className="w-full rounded-xl border px-3 py-2">
+                <option value="">No Assigned Ambulance</option>
+                {(driversData.ambulances || []).map((a) => (
+                  <option key={a._id} value={a._id}>{a.registrationNumber} ({a.type})</option>
+                ))}
+              </select>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setDriverModal((m) => ({ ...m, open: false }))} className="px-4 py-2 rounded-xl border font-semibold">Cancel</button>
+              <button type="submit" className="px-4 py-2 rounded-xl bg-[#3949AB] text-white font-bold">Save Driver</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Ambulance Create/Edit Modal */}
+      {ambModal.open && (
+        <div className="fixed inset-0 z-[9990] bg-slate-900/50 flex items-center justify-center p-4">
+          <form onSubmit={saveAmbModal} className="bg-white rounded-2xl max-w-md w-full p-6 space-y-3 shadow-2xl text-xs">
+            <h3 className="font-bold text-base text-slate-900">{ambModal.mode === 'create' ? 'Add Ambulance' : 'Edit Ambulance'}</h3>
+            <div className="grid grid-cols-2 gap-2">
+              <input required placeholder="Reg No (MP-09-AMB-1009)" value={ambModal.registrationNumber} onChange={(e) => setAmbModal((m) => ({ ...m, registrationNumber: e.target.value }))} className="rounded-xl border px-3 py-2" />
+              <select value={ambModal.type} onChange={(e) => setAmbModal((m) => ({ ...m, type: e.target.value }))} className="rounded-xl border px-3 py-2">
+                <option value="BLS">BLS</option>
+                <option value="ALS">ALS</option>
+              </select>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <input required placeholder="Model Name" value={ambModal.modelName} onChange={(e) => setAmbModal((m) => ({ ...m, modelName: e.target.value }))} className="rounded-xl border px-3 py-2" />
+              <input placeholder="City" value={ambModal.city} onChange={(e) => setAmbModal((m) => ({ ...m, city: e.target.value }))} className="rounded-xl border px-3 py-2" />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <select value={ambModal.status} onChange={(e) => setAmbModal((m) => ({ ...m, status: e.target.value }))} className="rounded-xl border px-3 py-2">
+                {['Available', 'Busy', 'Offline', 'Maintenance'].map((st) => <option key={st} value={st}>{st}</option>)}
+              </select>
+              <select value={ambModal.verificationStatus} onChange={(e) => setAmbModal((m) => ({ ...m, verificationStatus: e.target.value }))} className="rounded-xl border px-3 py-2">
+                {['Pending', 'Approved', 'Rejected'].map((vs) => <option key={vs} value={vs}>{vs}</option>)}
+              </select>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <input placeholder="Lat (22.7196)" value={ambModal.lat} onChange={(e) => setAmbModal((m) => ({ ...m, lat: e.target.value }))} className="rounded-xl border px-3 py-2" />
+              <input placeholder="Lng (75.8577)" value={ambModal.lng} onChange={(e) => setAmbModal((m) => ({ ...m, lng: e.target.value }))} className="rounded-xl border px-3 py-2" />
+            </div>
+            <select value={ambModal.driverId} onChange={(e) => setAmbModal((m) => ({ ...m, driverId: e.target.value }))} className="w-full rounded-xl border px-3 py-2">
+              <option value="">Unassigned</option>
+              {driversData.drivers.map((d) => <option key={d._id} value={d._id}>{d.fullName} ({d.drivingLicenceNumber})</option>)}
+            </select>
+            <label className="flex items-center gap-2 font-semibold">
+              <input type="checkbox" checked={ambModal.allowBlsFallback} onChange={(e) => setAmbModal((m) => ({ ...m, allowBlsFallback: e.target.checked }))} />
+              Allow ALS ambulance to serve BLS fallback requests
+            </label>
+            <div className="flex flex-wrap gap-3">
+              {[
+                ['oxygenCylinder', 'Oxygen'],
+                ['defibrillator', 'Defibrillator'],
+                ['stretcher', 'Stretcher'],
+                ['ventilator', 'Ventilator'],
+                ['firstAid', 'First Aid'],
+              ].map(([k, lbl]) => (
+                <label key={k} className="inline-flex items-center gap-1">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(ambModal.equipment?.[k])}
+                    onChange={(e) => setAmbModal((m) => ({ ...m, equipment: { ...m.equipment, [k]: e.target.checked } }))}
+                  />
+                  {lbl}
+                </label>
+              ))}
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setAmbModal((m) => ({ ...m, open: false }))} className="px-4 py-2 rounded-xl border font-semibold">Cancel</button>
+              <button type="submit" className="px-4 py-2 rounded-xl bg-[#3949AB] text-white font-bold">Save Ambulance</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Hospital Create/Edit Modal */}
+      {hospModal.open && (
+        <div className="fixed inset-0 z-[9990] bg-slate-900/50 flex items-center justify-center p-4">
+          <form onSubmit={saveHospModal} className="bg-white rounded-2xl max-w-md w-full p-6 space-y-3 shadow-2xl text-xs">
+            <h3 className="font-bold text-base text-slate-900">{hospModal.mode === 'create' ? 'Add Indore / Partner Hospital' : 'Edit Hospital'}</h3>
+            <input required placeholder="Hospital Name" value={hospModal.hospitalName} onChange={(e) => setHospModal((m) => ({ ...m, hospitalName: e.target.value }))} className="w-full rounded-xl border px-3 py-2" />
+            <div className="grid grid-cols-2 gap-2">
+              <input required disabled={hospModal.mode === 'edit'} placeholder="Reg Number" value={hospModal.registrationNumber} onChange={(e) => setHospModal((m) => ({ ...m, registrationNumber: e.target.value }))} className="rounded-xl border px-3 py-2" />
+              <select value={hospModal.category} onChange={(e) => setHospModal((m) => ({ ...m, category: e.target.value }))} className="rounded-xl border px-3 py-2">
+                <option value="Private">Private</option>
+                <option value="Government">Government</option>
+              </select>
+            </div>
+            <input required placeholder="Address" value={hospModal.address} onChange={(e) => setHospModal((m) => ({ ...m, address: e.target.value }))} className="w-full rounded-xl border px-3 py-2" />
+            <div className="grid grid-cols-3 gap-2">
+              <input placeholder="City (Indore)" value={hospModal.city} onChange={(e) => setHospModal((m) => ({ ...m, city: e.target.value }))} className="rounded-xl border px-3 py-2" />
+              <input placeholder="Lat" value={hospModal.lat} onChange={(e) => setHospModal((m) => ({ ...m, lat: e.target.value }))} className="rounded-xl border px-3 py-2" />
+              <input placeholder="Lng" value={hospModal.lng} onChange={(e) => setHospModal((m) => ({ ...m, lng: e.target.value }))} className="rounded-xl border px-3 py-2" />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <input required placeholder="Contact Phone" value={hospModal.contactNumber} onChange={(e) => setHospModal((m) => ({ ...m, contactNumber: e.target.value }))} className="rounded-xl border px-3 py-2" />
+              <input required type="email" placeholder="Email" value={hospModal.email} onChange={(e) => setHospModal((m) => ({ ...m, email: e.target.value }))} className="rounded-xl border px-3 py-2" />
+            </div>
+            <input placeholder="Representative Name" value={hospModal.representativeName} onChange={(e) => setHospModal((m) => ({ ...m, representativeName: e.target.value }))} className="w-full rounded-xl border px-3 py-2" />
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setHospModal((m) => ({ ...m, open: false }))} className="px-4 py-2 rounded-xl border font-semibold">Cancel</button>
+              <button type="submit" className="px-4 py-2 rounded-xl bg-[#3949AB] text-white font-bold">Save Hospital</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Facility Update & Staff History Review Modal */}
+      {facModal.open && (
+        <div className="fixed inset-0 z-[9990] bg-slate-900/50 flex items-center justify-center p-4">
+          <form onSubmit={saveFacModal} className="bg-white rounded-2xl max-w-lg w-full p-6 space-y-3 shadow-2xl text-xs max-h-[90vh] overflow-y-auto">
+            <h3 className="font-bold text-base text-slate-900">Facilities — {facModal.hospitalName}</h3>
+            <label className="flex items-center gap-2 font-semibold">
+              <input type="checkbox" checked={facModal.emergencyDepartmentOpen} onChange={(e) => setFacModal((m) => ({ ...m, emergencyDepartmentOpen: e.target.checked }))} />
+              Emergency Department Open
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <label>ER Available <input type="number" min={0} value={facModal.emergencyBedsAvailable} onChange={(e) => setFacModal((m) => ({ ...m, emergencyBedsAvailable: e.target.value }))} className="w-full rounded-xl border px-3 py-1.5 mt-0.5" /></label>
+              <label>ER Total <input type="number" min={0} value={facModal.emergencyBedsTotal} onChange={(e) => setFacModal((m) => ({ ...m, emergencyBedsTotal: e.target.value }))} className="w-full rounded-xl border px-3 py-1.5 mt-0.5" /></label>
+              <label>ICU Available <input type="number" min={0} value={facModal.icuBedsAvailable} onChange={(e) => setFacModal((m) => ({ ...m, icuBedsAvailable: e.target.value }))} className="w-full rounded-xl border px-3 py-1.5 mt-0.5" /></label>
+              <label>ICU Total <input type="number" min={0} value={facModal.icuBedsTotal} onChange={(e) => setFacModal((m) => ({ ...m, icuBedsTotal: e.target.value }))} className="w-full rounded-xl border px-3 py-1.5 mt-0.5" /></label>
+              <label>Ventilators Avail <input type="number" min={0} value={facModal.ventilatorsAvailable} onChange={(e) => setFacModal((m) => ({ ...m, ventilatorsAvailable: e.target.value }))} className="w-full rounded-xl border px-3 py-1.5 mt-0.5" /></label>
+              <label>Ventilators Total <input type="number" min={0} value={facModal.ventilatorsTotal} onChange={(e) => setFacModal((m) => ({ ...m, ventilatorsTotal: e.target.value }))} className="w-full rounded-xl border px-3 py-1.5 mt-0.5" /></label>
+            </div>
+            <div className="flex gap-4">
+              <label className="inline-flex items-center gap-1"><input type="checkbox" checked={facModal.traumaCare} onChange={(e) => setFacModal((m) => ({ ...m, traumaCare: e.target.checked }))} /> Trauma</label>
+              <label className="inline-flex items-center gap-1"><input type="checkbox" checked={facModal.cardiacCare} onChange={(e) => setFacModal((m) => ({ ...m, cardiacCare: e.target.checked }))} /> Cardiac</label>
+              <label className="inline-flex items-center gap-1"><input type="checkbox" checked={facModal.maternityCare} onChange={(e) => setFacModal((m) => ({ ...m, maternityCare: e.target.checked }))} /> Maternity</label>
+            </div>
+            {(facModal.updateHistory || []).length > 0 && (
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1 max-h-32 overflow-y-auto">
+                <div className="font-bold text-slate-800">Staff Facility Update History</div>
+                {facModal.updateHistory.slice(0, 6).map((u, idx) => (
+                  <div key={idx} className="text-[11px] text-slate-600">
+                    • {u.staffName} ({u.staffRole || 'Staff'}) — {u.summary} ({new Date(u.updatedAt).toLocaleString()}) [{u.reviewStatus || (u.flagged ? 'Flagged' : 'Recorded')}]
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setFacModal((m) => ({ ...m, open: false }))} className="px-4 py-2 rounded-xl border font-semibold">Cancel</button>
+              <button type="submit" className="px-4 py-2 rounded-xl bg-[#3949AB] text-white font-bold">Save & Verify Facilities</button>
+            </div>
+          </form>
         </div>
       )}
 
@@ -818,6 +1795,17 @@ export default function AdminPortal() {
           </form>
         </div>
       )}
+
+      {/* Confirmation Dialog for Destructive Actions */}
+      <ConfirmModal
+        open={confirmState.open}
+        title={confirmState.title}
+        message={confirmState.message}
+        danger
+        confirmText="Yes, Remove"
+        onConfirm={confirmState.onConfirm}
+        onCancel={() => setConfirmState((c) => ({ ...c, open: false }))}
+      />
     </DashboardLayout>
   );
 }

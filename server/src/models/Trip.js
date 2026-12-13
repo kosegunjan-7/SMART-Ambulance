@@ -2,9 +2,9 @@ const mongoose = require('mongoose');
 const { geoPointSchema } = require('./sharedSchemas');
 
 const TRIP_STATUSES = [
-  'Request Accepted',
-  'On the Way',
-  'Reached Pickup Location',
+  'Driver Accepted',
+  'Ambulance On the Way',
+  'Driver Reached Pickup Location',
   'Patient Onboard',
   'Reached Hospital',
   'Trip Completed',
@@ -29,7 +29,7 @@ const tripSchema = new mongoose.Schema(
     currentStatus: {
       type: String,
       enum: TRIP_STATUSES,
-      default: 'Request Accepted',
+      default: 'Driver Accepted',
     },
     pickupLocation: { type: geoPointSchema, required: true },
     hospitalLocation: { type: geoPointSchema },

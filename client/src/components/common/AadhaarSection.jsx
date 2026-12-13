@@ -1,5 +1,6 @@
 import React from 'react';
-import { ShieldAlert, CheckCircle2, Clock, XCircle } from 'lucide-react';
+import { ShieldAlert, CheckCircle2, Clock, XCircle, ShieldOff } from 'lucide-react';
+import { useLanguage } from '../../i18n/LanguageContext';
 
 export default function AadhaarSection({
   aadhaarNumber,
@@ -12,41 +13,52 @@ export default function AadhaarSection({
   onVerifyExisting,
   saving,
 }) {
-  const status = existingAadhaar?.verificationStatus;
+  const { t } = useLanguage();
+  const status = existingAadhaar?.verificationStatus || 'Not Verified';
+  const cleanDigits = String(aadhaarNumber || '').replace(/[\s-]/g, '');
+  const formatWarning =
+    cleanDigits.length > 0 && (!/^\d{12}$/.test(cleanDigits) || /^[01]/.test(cleanDigits) || /^(\d)\1{11}$/.test(cleanDigits))
+      ? 'Enter a valid 12-digit Indian Aadhaar number (cannot start with 0/1 or repeat identical digits).'
+      : '';
+
   return (
     <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 space-y-3">
       <div className="flex items-start justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2 text-amber-900 font-semibold text-sm">
           <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0" />
-          <span>Aadhaar Verification (Demo Only)</span>
+          <span>{t('aadhaar.title')}</span>
         </div>
-        {status && (
-          <span
-            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold ${
-              status === 'Verified (Demo)'
-                ? 'bg-emerald-100 text-emerald-800'
-                : status === 'Rejected'
-                ? 'bg-red-100 text-red-800'
-                : 'bg-amber-100 text-amber-800'
-            }`}
-          >
-            {status === 'Verified (Demo)' ? (
-              <CheckCircle2 className="w-3.5 h-3.5" />
-            ) : status === 'Rejected' ? (
-              <XCircle className="w-3.5 h-3.5" />
-            ) : (
-              <Clock className="w-3.5 h-3.5" />
-            )}
-            {status}
-          </span>
-        )}
+        <span
+          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold ${
+            status === 'Verified'
+              ? 'bg-emerald-100 text-emerald-800'
+              : status === 'Verification Failed'
+              ? 'bg-red-100 text-red-800'
+              : status === 'Verification Pending'
+              ? 'bg-amber-100 text-amber-800'
+              : 'bg-slate-200 text-slate-700'
+          }`}
+        >
+          {status === 'Verified' ? (
+            <CheckCircle2 className="w-3.5 h-3.5" />
+          ) : status === 'Verification Failed' ? (
+            <XCircle className="w-3.5 h-3.5" />
+          ) : status === 'Verification Pending' ? (
+            <Clock className="w-3.5 h-3.5" />
+          ) : (
+            <ShieldOff className="w-3.5 h-3.5" />
+          )}
+          {status === 'Verified'
+            ? t('aadhaar.verified')
+            : status === 'Verification Failed'
+            ? t('aadhaar.failed')
+            : status === 'Verification Pending'
+            ? t('aadhaar.pending')
+            : t('aadhaar.notVerified')}
+        </span>
       </div>
 
-      <p className="text-xs text-slate-600 leading-relaxed">
-        <strong>Privacy Notice:</strong> The full 12-digit Aadhaar number is <strong>never stored</strong>. Only the masked format (
-        <code>XXXX-XXXX-1234</code>) and mock verification status are saved. This is a simulated college demonstration process and is{' '}
-        <strong>not official UIDAI verification</strong>.
-      </p>
+      <p className="text-xs text-slate-600 leading-relaxed">{t('aadhaar.privacyNotice')}</p>
 
       {existingAadhaar?.maskedNumber && (
         <div className="text-xs bg-white rounded-lg px-3 py-2 border border-amber-200 flex items-center justify-between">
@@ -58,29 +70,32 @@ export default function AadhaarSection({
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
           <label className="block text-xs font-medium text-slate-700 mb-1">
-            12-Digit Aadhaar Number (Demo Input)
+            {t('aadhaar.inputLabel')}
           </label>
           <input
-            type="text"
+            type="password"
+            inputMode="numeric"
+            autoComplete="off"
             maxLength={14}
             value={aadhaarNumber}
             onChange={(e) => setAadhaarNumber(e.target.value)}
-            placeholder="e.g. 1234 5678 9012"
+            placeholder="12-digit Aadhaar (masked on save)"
             className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
           />
+          {formatWarning && <p className="text-[11px] text-red-600 mt-1">{formatWarning}</p>}
         </div>
         <div>
           <label className="block text-xs font-medium text-slate-700 mb-1">
-            Mock Demo Verification Outcome
+            Development Verification Mode
           </label>
           <select
             value={demoAction}
             onChange={(e) => setDemoAction(e.target.value)}
             className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
           >
-            <option value="verify">Verified (Demo)</option>
-            <option value="pending">Pending</option>
-            <option value="reject">Rejected (Test Case)</option>
+            <option value="verify">Verified (Format + Dev Flow)</option>
+            <option value="submit">Verification Pending</option>
+            <option value="fail">Verification Failed (Test Case)</option>
           </select>
         </div>
       </div>
@@ -92,9 +107,7 @@ export default function AadhaarSection({
           onChange={(e) => setConsentGiven(e.target.checked)}
           className="mt-0.5 rounded border-slate-300"
         />
-        <span>
-          I consent to store only the masked last 4 digits of my Aadhaar for this Smart Ambulance System mock verification demo.
-        </span>
+        <span>{t('aadhaar.consentText')}</span>
       </label>
 
       {onVerifyExisting && (
@@ -104,7 +117,7 @@ export default function AadhaarSection({
           disabled={saving}
           className="px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold disabled:opacity-50"
         >
-          {saving ? 'Updating...' : 'Run Mock Aadhaar Verification'}
+          {saving ? t('common.loading') : t('aadhaar.verifyBtn')}
         </button>
       )}
     </div>

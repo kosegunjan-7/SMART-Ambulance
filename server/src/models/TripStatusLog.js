@@ -3,7 +3,7 @@ const { geoPointSchema } = require('./sharedSchemas');
 
 const tripStatusLogSchema = new mongoose.Schema(
   {
-    tripId: { type: mongoose.Schema.Types.ObjectId, ref: 'Trip', required: true },
+    tripId: { type: mongoose.Schema.Types.ObjectId, ref: 'Trip', default: null },
     requestId: { type: mongoose.Schema.Types.ObjectId, ref: 'EmergencyRequest', required: true },
     status: { type: String, required: true },
     updatedById: { type: mongoose.Schema.Types.ObjectId, required: true },
@@ -15,6 +15,7 @@ const tripStatusLogSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+tripStatusLogSchema.index({ requestId: 1, timestamp: 1 });
 tripStatusLogSchema.index({ tripId: 1, timestamp: 1 });
 
 module.exports = mongoose.model('TripStatusLog', tripStatusLogSchema);

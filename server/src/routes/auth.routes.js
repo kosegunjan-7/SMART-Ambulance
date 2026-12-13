@@ -19,6 +19,12 @@ const env = require('../config/env');
 
 const router = express.Router();
 
+const SUPPORTED_LANGUAGES = ['en', 'hi', 'mr', 'gu', 'bn', 'ta', 'te', 'kn', 'ml', 'pa'];
+
+function normalizeLang(lang) {
+  return SUPPORTED_LANGUAGES.includes(lang) ? lang : 'en';
+}
+
 function sanitizeAccount(account, role) {
   const obj = account.toObject ? account.toObject() : { ...account };
   delete obj.passwordHash;
@@ -73,7 +79,7 @@ router.post(
       const aadhaar = processAadhaarInput({
         aadhaarNumber,
         consentGiven: Boolean(aadhaarConsent),
-        demoVerifyAction: aadhaarDemoAction || 'verify',
+        action: aadhaarDemoAction || 'verify',
       });
 
       const passwordHash = await bcrypt.hash(password, 10);
@@ -89,7 +95,7 @@ router.post(
         bloodGroup: bloodGroup || 'Unknown',
         aadhaar,
         emergencyContacts: Array.isArray(emergencyContacts) ? emergencyContacts : [],
-        preferredLanguage: preferredLanguage === 'hi' ? 'hi' : 'en',
+        preferredLanguage: normalizeLang(preferredLanguage),
       });
 
       await MedicalHistory.create({
@@ -142,12 +148,13 @@ router.post(
       const aadhaar = processAadhaarInput({
         aadhaarNumber,
         consentGiven: Boolean(aadhaarConsent),
-        demoVerifyAction: aadhaarDemoAction || 'verify',
+        action: aadhaarDemoAction || 'verify',
       });
 
       const passwordHash = await bcrypt.hash(password, 10);
       const driver = await Driver.create({
         fullName,
+        profilePicture: '', // Driver profile photos disabled
         phone,
         email: email.toLowerCase(),
         passwordHash,
@@ -161,7 +168,7 @@ router.post(
         aadhaar,
         verificationStatus: 'Pending',
         availabilityStatus: 'Offline',
-        preferredLanguage: preferredLanguage === 'hi' ? 'hi' : 'en',
+        preferredLanguage: normalizeLang(preferredLanguage),
       });
 
       if (registrationNumber) {
@@ -170,6 +177,8 @@ router.post(
           type: ambulanceType === 'ALS' ? 'ALS' : 'BLS',
           modelName: ambulanceModel || 'Standard Emergency Van',
           driverId: driver._id,
+          city: 'Indore',
+          verificationStatus: 'Pending',
           status: 'Offline',
         });
         driver.ambulanceId = amb._id;
@@ -223,7 +232,7 @@ router.post(
       const aadhaar = processAadhaarInput({
         aadhaarNumber,
         consentGiven: Boolean(aadhaarConsent),
-        demoVerifyAction: aadhaarDemoAction || 'verify',
+        action: aadhaarDemoAction || 'verify',
       });
 
       const passwordHash = await bcrypt.hash(password, 10);
@@ -243,13 +252,16 @@ router.post(
           name: representativeName,
           phone: representativePhone,
         },
+        authorizedStaff: [
+          { name: representativeName, role: 'Hospital Admin', staffCode: 'STF-01', isAuthorized: true },
+        ],
         supportingDocs: Array.isArray(supportingDocs)
           ? supportingDocs
           : [supportingDocs || `hosp_reg_${registrationNumber.toLowerCase()}.pdf`],
         aadhaar,
         emergencyContact: contactNumber,
         verificationStatus: 'Pending',
-        preferredLanguage: preferredLanguage === 'hi' ? 'hi' : 'en',
+        preferredLanguage: normalizeLang(preferredLanguage),
       });
 
       await HospitalFacility.create({
@@ -342,7 +354,7 @@ router.post('/login/:role', authLimiter, async (req, res, next) => {
             $or: [{ email: trimmed.toLowerCase() }, { phone: trimmed }],
           };
 
-    const account = await Model.findOne(query);
+    const account = await Model.findOne({ ...query, isDeleted: { $ne: true } });
     if (!account) {
       return res.status(401).json({ message: 'Invalid credentials.' });
     }
@@ -483,7 +495,7 @@ router.get('/me', authenticate, async (req, res) => {
 // PATCH /api/auth/language
 router.patch('/language', authenticate, async (req, res, next) => {
   try {
-    const lang = req.body.preferredLanguage === 'hi' ? 'hi' : 'en';
+    const lang = normalizeLang(req.body.preferredLanguage);
     req.user.preferredLanguage = lang;
     await req.user.save();
     res.json({ preferredLanguage: lang });
@@ -492,19 +504,19 @@ router.patch('/language', authenticate, async (req, res, next) => {
   }
 });
 
-// POST /api/auth/aadhaar-demo-verify (authenticated user updates masked Aadhaar & demo status)
+// POST /api/auth/aadhaar-demo-verify (authenticated user updates masked Aadhaar & dev verification status)
 router.post('/aadhaar-demo-verify', authenticate, async (req, res, next) => {
   try {
     const { aadhaarNumber, consentGiven, demoVerifyAction } = req.body;
     const aadhaar = processAadhaarInput({
       aadhaarNumber,
       consentGiven: Boolean(consentGiven),
-      demoVerifyAction: demoVerifyAction || 'verify',
+      action: demoVerifyAction || 'verify',
     });
     req.user.aadhaar = aadhaar;
     await req.user.save();
     res.json({
-      message: 'Aadhaar mock demo verification updated (only last 4 digits stored).',
+      message: 'Aadhaar development verification updated (only masked last 4 digits stored).',
       aadhaar: req.user.aadhaar,
     });
   } catch (err) {

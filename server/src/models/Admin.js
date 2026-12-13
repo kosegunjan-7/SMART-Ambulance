@@ -11,7 +11,11 @@ const adminSchema = new mongoose.Schema(
     department: { type: String, default: 'Central Emergency Operations' },
     aadhaar: { type: aadhaarSchema, default: () => ({}) },
     twoFactorEnabled: { type: Boolean, default: false },
-    preferredLanguage: { type: String, enum: ['en', 'hi'], default: 'en' },
+    preferredLanguage: {
+      type: String,
+      enum: ['en', 'hi', 'mr', 'gu', 'bn', 'ta', 'te', 'kn', 'ml', 'pa'],
+      default: 'en',
+    },
     otpCodeHash: { type: String, default: '' },
     otpExpiresAt: { type: Date },
     otpPurpose: { type: String, default: '' },

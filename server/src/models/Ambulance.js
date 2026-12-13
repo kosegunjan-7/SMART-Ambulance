@@ -7,11 +7,19 @@ const ambulanceSchema = new mongoose.Schema(
     type: { type: String, enum: ['BLS', 'ALS'], default: 'BLS' },
     modelName: { type: String, required: true, trim: true },
     driverId: { type: mongoose.Schema.Types.ObjectId, ref: 'Driver', default: null },
+    city: { type: String, default: 'Indore', trim: true },
+    allowBlsFallback: { type: Boolean, default: false },
+    verificationStatus: {
+      type: String,
+      enum: ['Pending', 'Approved', 'Rejected'],
+      default: 'Approved',
+    },
     status: {
       type: String,
       enum: ['Available', 'Busy', 'Offline', 'Maintenance'],
       default: 'Offline',
     },
+    isDeleted: { type: Boolean, default: false },
     equipment: {
       oxygenCylinder: { type: Boolean, default: true },
       defibrillator: { type: Boolean, default: false },

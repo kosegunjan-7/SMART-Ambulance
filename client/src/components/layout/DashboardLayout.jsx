@@ -10,25 +10,21 @@ const THEME_CLASSES = {
     brandBg: 'bg-[#D32F2F]',
     activeNav: 'bg-red-50 text-[#D32F2F] border-l-4 border-[#D32F2F]',
     badge: 'bg-red-100 text-[#D32F2F]',
-    accentText: 'text-[#D32F2F]',
   },
   driver: {
     brandBg: 'bg-[#1565C0]',
     activeNav: 'bg-blue-50 text-[#1565C0] border-l-4 border-[#1565C0]',
     badge: 'bg-blue-100 text-[#1565C0]',
-    accentText: 'text-[#1565C0]',
   },
   hospital: {
     brandBg: 'bg-[#00897B]',
     activeNav: 'bg-teal-50 text-[#00897B] border-l-4 border-[#00897B]',
     badge: 'bg-teal-100 text-[#00897B]',
-    accentText: 'text-[#00897B]',
   },
   admin: {
     brandBg: 'bg-[#3949AB]',
     activeNav: 'bg-indigo-50 text-[#3949AB] border-l-4 border-[#3949AB]',
     badge: 'bg-indigo-100 text-[#3949AB]',
-    accentText: 'text-[#3949AB]',
   },
 };
 
@@ -42,7 +38,7 @@ export default function DashboardLayout({
   children,
 }) {
   const { account, logout } = useAuth();
-  const { language, setLanguage, t } = useLanguage();
+  const { language, setLanguage, languageOptions, t } = useLanguage();
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -56,6 +52,9 @@ export default function DashboardLayout({
     .join('')
     .toUpperCase();
 
+  // Requirement 2A: Remove driver profile photos — use initials/standard icon for drivers only
+  const showPhotoAvatar = role !== 'driver' && Boolean(account?.profilePicture);
+
   const handleLogout = () => {
     logout();
     navigate('/');
@@ -63,7 +62,6 @@ export default function DashboardLayout({
 
   return (
     <div className="min-h-screen flex bg-[#F5F7FA] text-[#212121]">
-      {/* Mobile overlay */}
       {sidebarOpen && (
         <div
           className="fixed inset-0 bg-slate-900/40 z-30 lg:hidden"
@@ -71,7 +69,6 @@ export default function DashboardLayout({
         />
       )}
 
-      {/* Left Sidebar */}
       <aside
         className={`fixed lg:static inset-y-0 left-0 z-40 w-64 bg-white border-r border-slate-200 flex flex-col transition-transform duration-200 ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
@@ -79,7 +76,7 @@ export default function DashboardLayout({
       >
         <div className={`${theme.brandBg} text-white px-5 py-4 flex items-center justify-between`}>
           <div>
-            <div className="font-extrabold text-sm tracking-wide">SMART AMBULANCE</div>
+            <div className="font-extrabold text-sm tracking-wide">{t('appName')}</div>
             <div className="text-[11px] opacity-90 font-medium">{t(`roles.${role}`)}</div>
           </div>
           <button onClick={() => setSidebarOpen(false)} className="lg:hidden text-white/90">
@@ -116,9 +113,7 @@ export default function DashboardLayout({
         </div>
       </aside>
 
-      {/* Right Main Area */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Top Navigation Bar */}
         <header className="bg-white border-b border-slate-200 px-4 sm:px-6 py-3 flex items-center justify-between gap-3 sticky top-0 z-20">
           <div className="flex items-center gap-3">
             <button
@@ -132,38 +127,38 @@ export default function DashboardLayout({
               <span className={`px-2.5 py-1 rounded-full text-xs font-semibold ${theme.badge}`}>
                 {t(`roles.${role}`)}
               </span>
-              <span className="px-2.5 py-1 rounded-full text-[11px] font-medium bg-amber-50 text-amber-800 border border-amber-200">
-                {t('demoBadge')}
+              <span className="px-2.5 py-1 rounded-full text-[11px] font-medium bg-slate-100 text-slate-700 border border-slate-200">
+                {t('networkBadge')}
               </span>
             </div>
           </div>
 
           <div className="flex items-center gap-2.5 sm:gap-3">
-            {/* Language Selector */}
             <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5">
               <Globe className="w-4 h-4 text-slate-500" />
               <select
                 value={language}
                 onChange={(e) => setLanguage(e.target.value)}
-                className="bg-transparent text-xs font-semibold text-slate-700 focus:outline-none cursor-pointer"
+                className="bg-transparent text-xs font-semibold text-slate-700 focus:outline-none cursor-pointer max-w-[140px]"
                 aria-label={t('common.language')}
               >
-                <option value="en">English</option>
-                <option value="hi">हिन्दी</option>
+                {languageOptions.map((opt) => (
+                  <option key={opt.code} value={opt.code}>
+                    {opt.nativeName}
+                  </option>
+                ))}
               </select>
             </div>
 
-            {/* Notification Bell */}
             <NotificationBell onOpenAll={() => setActiveTab(notificationsTabKey)} />
 
-            {/* Profile Picture & Dropdown */}
             <div className="relative">
               <button
                 type="button"
                 onClick={() => setDropdownOpen((o) => !o)}
                 className="flex items-center gap-2 pl-1.5 pr-2.5 py-1 rounded-xl border border-slate-200 bg-white hover:bg-slate-50"
               >
-                {account?.profilePicture ? (
+                {showPhotoAvatar ? (
                   <img
                     src={account.profilePicture}
                     alt={displayName}
@@ -171,7 +166,7 @@ export default function DashboardLayout({
                   />
                 ) : (
                   <div className={`w-8 h-8 rounded-full ${theme.brandBg} text-white text-xs font-bold flex items-center justify-center`}>
-                    {initials || 'U'}
+                    {initials || <User className="w-4 h-4" />}
                   </div>
                 )}
                 <span className="hidden md:block text-xs font-semibold text-slate-800 max-w-[140px] truncate">
@@ -216,7 +211,6 @@ export default function DashboardLayout({
           </div>
         </header>
 
-        {/* Central Content Area */}
         <main className="flex-1 p-4 sm:p-6 overflow-y-auto">{children}</main>
       </div>
     </div>

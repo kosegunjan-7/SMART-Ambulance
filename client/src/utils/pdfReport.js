@@ -9,7 +9,7 @@ export function exportTripsPdfReport({ trips = [], stats = {} }) {
 
   doc.setFontSize(10);
   doc.setTextColor(80, 80, 80);
-  doc.text(`Generated: ${new Date().toLocaleString()} (Demo Dataset Summary)`, 14, 25);
+  doc.text(`Generated: ${new Date().toLocaleString()}`, 14, 25);
 
   const summaryRows = [
     ['Total Registered Users', String(stats.totalUsers ?? 0)],
@@ -18,7 +18,7 @@ export function exportTripsPdfReport({ trips = [], stats = {} }) {
     ['Total Hospitals', String(stats.totalHospitals ?? 0)],
     ['Active Emergency Requests', String(stats.activeRequests ?? 0)],
     ['Completed Trips', String(stats.completedTrips ?? 0)],
-    ['Average Response Time (est.)', `${stats.avgResponseMinutes ?? 8} min`],
+    ['Average Response Time (actual)', stats.avgResponseMinutes !== null && stats.avgResponseMinutes !== undefined ? `${stats.avgResponseMinutes} min` : 'N/A'],
     ['Total Complaints', String(stats.totalComplaints ?? 0)],
   ];
 

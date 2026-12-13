@@ -28,7 +28,7 @@ export default function InvoiceModal({ invoice, onClose }) {
           </div>
           <div className="flex justify-between">
             <span className="text-slate-500">Status</span>
-            <span className="font-semibold text-emerald-700">{invoice.status}</span>
+            <span className="font-semibold text-emerald-700">{String(invoice.status || '').replace(' (Demo)', '')}</span>
           </div>
         </div>
 

@@ -1,22 +1,39 @@
 const express = require('express');
-const Driver = require('../models/Driver');
 const Ambulance = require('../models/Ambulance');
 const EmergencyRequest = require('../models/EmergencyRequest');
 const Trip = require('../models/Trip');
 const TripStatusLog = require('../models/TripStatusLog');
 const Rating = require('../models/Rating');
 const Warning = require('../models/Warning');
-const PaymentAndFine = require('../models/PaymentAndFine');
 const Hospital = require('../models/Hospital');
 const MedicalHistory = require('../models/MedicalHistory');
 const { authenticate, requireRole, requireVerifiedDriver } = require('../middleware/auth');
-const { findSuitableAmbulances } = require('../services/allocationService');
+const { haversineDistanceKm } = require('../services/pricingService');
 const { sendNotification, getSocketIO } = require('../services/notificationService');
 const { startSimulatedTripMovement, stopSimulatedTripMovement } = require('../services/simulationService');
-const env = require('../config/env');
+const { clearDispatchRetry } = require('../services/dispatchService');
+const { recommendHospitals } = require('../services/hospitalService');
 
 const router = express.Router();
 router.use(authenticate, requireRole('driver'));
+
+const DRIVER_TRIP_STEPS = [
+  'Driver Accepted',
+  'Ambulance On the Way',
+  'Driver Reached Pickup Location',
+  'Patient Onboard',
+  'Reached Hospital',
+  'Trip Completed',
+];
+
+const PATIENT_STAGE_MESSAGES = {
+  'Driver Accepted': 'Driver has accepted your emergency request and is preparing to depart.',
+  'Ambulance On the Way': 'Ambulance is on the way to your pickup location.',
+  'Driver Reached Pickup Location': 'Ambulance has reached your pickup location.',
+  'Patient Onboard': 'Patient is onboard the ambulance; heading to the hospital.',
+  'Reached Hospital': 'Ambulance has reached the hospital.',
+  'Trip Completed': 'Emergency trip completed safely.',
+};
 
 // GET /api/driver/dashboard
 router.get('/dashboard', async (req, res, next) => {
@@ -25,12 +42,23 @@ router.get('/dashboard', async (req, res, next) => {
       ? await Ambulance.findById(req.user.ambulanceId)
       : await Ambulance.findOne({ driverId: req.user._id });
 
-    const incomingRequests = await EmergencyRequest.find({
-      assignedDriverId: req.user._id,
+    // Multi-driver broadcast: fetch all awaiting requests where this driver was notified & hasn't rejected
+    const rawIncoming = await EmergencyRequest.find({
       status: 'Awaiting Driver',
+      $or: [{ notifiedDriverIds: req.user._id }, { assignedDriverId: req.user._id }],
+      rejectedByDriverIds: { $ne: req.user._id },
     })
       .sort({ createdAt: -1 })
-      .populate('recommendedHospitalId', 'hospitalName address category location contactNumber');
+      .populate('recommendedHospitalId', 'hospitalName address category location contactNumber')
+      .lean();
+
+    const [ambLng, ambLat] = ambulance?.location?.coordinates || [77.209, 28.6139];
+    const incomingRequests = rawIncoming.map((r) => {
+      const [pLng, pLat] = r.pickupLocation?.coordinates || [77.209, 28.6139];
+      const distanceKm = haversineDistanceKm(ambLat, ambLng, pLat, pLng);
+      const etaMinutes = Math.max(3, Math.round((distanceKm / 28) * 60));
+      return { ...r, distanceKm, etaMinutes };
+    });
 
     const activeTrip = await Trip.findOne({
       driverId: req.user._id,
@@ -42,7 +70,7 @@ router.get('/dashboard', async (req, res, next) => {
 
     let timeline = [];
     if (activeTrip) {
-      timeline = await TripStatusLog.find({ tripId: activeTrip._id }).sort({ timestamp: 1 });
+      timeline = await TripStatusLog.find({ requestId: activeTrip.requestId?._id || activeTrip.requestId }).sort({ timestamp: 1 });
     }
 
     res.json({
@@ -60,11 +88,11 @@ router.get('/dashboard', async (req, res, next) => {
 // PUT /api/driver/profile
 router.put('/profile', async (req, res, next) => {
   try {
-    const { fullName, phone, address, profilePicture } = req.body;
+    const { fullName, phone, address } = req.body;
     if (fullName) req.user.fullName = fullName;
     if (phone) req.user.phone = phone;
     if (address !== undefined) req.user.address = address;
-    if (profilePicture !== undefined) req.user.profilePicture = profilePicture;
+    req.user.profilePicture = ''; // Driver profile photos disabled
     await req.user.save();
     res.json({ message: 'Driver profile updated.', driver: req.user });
   } catch (err) {
@@ -207,10 +235,9 @@ router.post('/location', async (req, res, next) => {
   }
 });
 
-// POST /api/driver/requests/:requestId/accept
+// POST /api/driver/requests/:requestId/accept (Atomic First-Accept Win)
 router.post('/requests/:requestId/accept', requireVerifiedDriver, async (req, res, next) => {
   try {
-    // Business Rule #3: An ambulance cannot accept multiple active trips simultaneously.
     const existingActive = await Trip.findOne({
       driverId: req.user._id,
       currentStatus: { $nin: ['Trip Completed', 'Cancelled'] },
@@ -221,29 +248,56 @@ router.post('/requests/:requestId/accept', requireVerifiedDriver, async (req, re
       });
     }
 
-    const sosReq = await EmergencyRequest.findOne({
-      _id: req.params.requestId,
-      assignedDriverId: req.user._id,
-      status: 'Awaiting Driver',
-    });
-    if (!sosReq) {
-      return res.status(404).json({ message: 'Request not found or no longer awaiting your response.' });
-    }
-
-    const amb = await Ambulance.findOne({ driverId: req.user._id, isActive: true });
-    if (!amb || amb.status !== 'Available') {
+    // Atomically lock this driver's ambulance from Available -> Busy
+    const amb = await Ambulance.findOneAndUpdate(
+      { driverId: req.user._id, status: 'Available', isActive: true, isDeleted: { $ne: true } },
+      { $set: { status: 'Busy' } },
+      { new: true }
+    );
+    if (!amb) {
       return res.status(409).json({ message: 'Assigned ambulance is not currently available.' });
     }
 
-    // Lock driver and ambulance atomically as Busy
-    amb.status = 'Busy';
-    await amb.save();
+    const categoryAllowedFilter =
+      amb.type === 'ALS'
+        ? amb.allowBlsFallback
+          ? ['ALS', 'BLS', 'Auto']
+          : ['ALS', 'Auto']
+        : ['BLS', 'Auto'];
+
+    // Atomically claim the EmergencyRequest so two drivers cannot accept the same request
+    const sosReq = await EmergencyRequest.findOneAndUpdate(
+      {
+        _id: req.params.requestId,
+        status: 'Awaiting Driver',
+        preferredAmbulanceType: { $in: categoryAllowedFilter },
+        $or: [{ notifiedDriverIds: req.user._id }, { assignedDriverId: req.user._id }],
+      },
+      {
+        $set: {
+          status: 'Assigned',
+          currentTimelineStatus: 'Driver Accepted',
+          assignedDriverId: req.user._id,
+          assignedAmbulanceId: amb._id,
+          driverAcceptedAt: new Date(),
+          allocationReason: `${amb.type} unit (${amb.registrationNumber}) accepted by ${req.user.fullName}`,
+        },
+      },
+      { new: true }
+    );
+
+    if (!sosReq) {
+      // Rollback ambulance status if another driver accepted milliseconds earlier
+      await Ambulance.findByIdAndUpdate(amb._id, { status: 'Available' });
+      return res.status(409).json({
+        message: 'This request has already been assigned to another driver or was cancelled.',
+      });
+    }
+
+    clearDispatchRetry(sosReq._id);
     req.user.availabilityStatus = 'Busy';
     req.user.totalTrips += 1;
     await req.user.save();
-
-    sosReq.status = 'Assigned';
-    await sosReq.save();
 
     const hospital = sosReq.recommendedHospitalId
       ? await Hospital.findById(sosReq.recommendedHospitalId)
@@ -256,7 +310,7 @@ router.post('/requests/:requestId/accept', requireVerifiedDriver, async (req, re
       driverId: req.user._id,
       ambulanceId: amb._id,
       hospitalId: hospital?._id || null,
-      currentStatus: 'Request Accepted',
+      currentStatus: 'Driver Accepted',
       pickupLocation: sosReq.pickupLocation,
       hospitalLocation: hospital?.location || null,
       currentAmbulanceLocation: amb.location,
@@ -273,25 +327,61 @@ router.post('/requests/:requestId/accept', requireVerifiedDriver, async (req, re
       shareMedicalHistoryConsent: sosReq.shareMedicalHistoryConsent,
     });
 
-    await TripStatusLog.create({
-      tripId: trip._id,
-      requestId: sosReq._id,
-      status: 'Request Accepted',
-      updatedById: req.user._id,
-      updatedByRole: 'driver',
-      note: `Accepted by ${req.user.fullName} (${amb.registrationNumber})`,
-      location: amb.location,
-    });
+    // Save both Ambulance Assigned & Driver Accepted milestones in MongoDB
+    await TripStatusLog.insertMany([
+      {
+        tripId: trip._id,
+        requestId: sosReq._id,
+        status: 'Ambulance Assigned',
+        updatedById: req.user._id,
+        updatedByRole: 'system',
+        note: `Ambulance ${amb.registrationNumber} (${amb.type}) assigned to your SOS.`,
+        location: amb.location,
+      },
+      {
+        tripId: trip._id,
+        requestId: sosReq._id,
+        status: 'Driver Accepted',
+        updatedById: req.user._id,
+        updatedByRole: 'driver',
+        note: `Accepted by ${req.user.fullName} (${amb.registrationNumber})`,
+        location: amb.location,
+      },
+    ]);
 
     await sendNotification({
       recipientId: sosReq.userId,
       recipientRole: 'user',
-      title: 'Driver Assigned & Accepted',
+      title: 'Ambulance Assigned & Driver Accepted',
       message: `${req.user.fullName} (${amb.registrationNumber}) accepted your SOS and is preparing to depart.`,
       type: 'trip',
       relatedTripId: trip._id,
       relatedRequestId: sosReq._id,
     });
+
+    const io = getSocketIO();
+
+    // Notify all other notified drivers that the request has already been assigned
+    const otherDrivers = (sosReq.notifiedDriverIds || []).filter((id) => String(id) !== String(req.user._id));
+    await Promise.all(
+      otherDrivers.map(async (otherId) => {
+        await sendNotification({
+          recipientId: otherId,
+          recipientRole: 'driver',
+          title: 'Request Already Assigned',
+          message: `SOS ${sosReq.requestCode} has been accepted by another nearby ambulance.`,
+          type: 'trip',
+          relatedRequestId: sosReq._id,
+        });
+        if (io) {
+          io.to(`driver:${otherId}`).emit('driver:request_taken', {
+            requestId: String(sosReq._id),
+            requestCode: sosReq.requestCode,
+            assignedDriverName: req.user.fullName,
+          });
+        }
+      })
+    );
 
     if (hospital) {
       let consentedMed = null;
@@ -308,7 +398,6 @@ router.post('/requests/:requestId/accept', requireVerifiedDriver, async (req, re
         relatedRequestId: sosReq._id,
       });
 
-      const io = getSocketIO();
       if (io) {
         io.to(`hospital:${hospital._id}`).emit('hospital:incoming_ambulance', {
           trip,
@@ -318,15 +407,14 @@ router.post('/requests/:requestId/accept', requireVerifiedDriver, async (req, re
       }
     }
 
-    const io = getSocketIO();
     if (io) {
       io.to(`user:${sosReq.userId}`).emit('trip:status_update', {
-        tripId: trip._id,
-        status: 'Request Accepted',
+        requestId: String(sosReq._id),
+        tripId: String(trip._id),
+        status: 'Driver Accepted',
         trip,
       });
-      io.to('role:admin').emit('trip:status_update', { tripId: trip._id, status: 'Request Accepted' });
-      // Start live simulated GPS progression along route for seamless demonstration
+      io.to('role:admin').emit('trip:status_update', { tripId: String(trip._id), status: 'Driver Accepted' });
       startSimulatedTripMovement({ tripId: trip._id, io });
     }
 
@@ -339,11 +427,19 @@ router.post('/requests/:requestId/accept', requireVerifiedDriver, async (req, re
 // POST /api/driver/requests/:requestId/reject
 router.post('/requests/:requestId/reject', requireVerifiedDriver, async (req, res, next) => {
   try {
-    const sosReq = await EmergencyRequest.findOne({
-      _id: req.params.requestId,
-      assignedDriverId: req.user._id,
-      status: 'Awaiting Driver',
-    });
+    const sosReq = await EmergencyRequest.findOneAndUpdate(
+      {
+        _id: req.params.requestId,
+        status: 'Awaiting Driver',
+        $or: [{ notifiedDriverIds: req.user._id }, { assignedDriverId: req.user._id }],
+      },
+      {
+        $addToSet: { rejectedByDriverIds: req.user._id },
+        $pull: { notifiedDriverIds: req.user._id },
+      },
+      { new: true }
+    );
+
     if (!sosReq) {
       return res.status(404).json({ message: 'Request not found or already handled.' });
     }
@@ -351,63 +447,10 @@ router.post('/requests/:requestId/reject', requireVerifiedDriver, async (req, re
     req.user.rejectedRequestsCount += 1;
     await req.user.save();
 
-    sosReq.rejectedByDriverIds.push(req.user._id);
-
-    // Reallocate to next suitable ambulance
-    const [lng, lat] = sosReq.pickupLocation.coordinates;
-    const candidates = await findSuitableAmbulances({
-      lat,
-      lng,
-      emergencyType: sosReq.emergencyType,
-      priority: sosReq.priority,
-      preferredAmbulanceType: sosReq.preferredAmbulanceType,
-      excludeDriverIds: sosReq.rejectedByDriverIds,
+    res.json({
+      message: 'Request declined. Remaining eligible drivers can still accept.',
+      remainingDrivers: sosReq.notifiedDriverIds.length,
     });
-
-    const nextCandidate = candidates[0] || null;
-    if (nextCandidate) {
-      sosReq.assignedDriverId = nextCandidate.driver._id;
-      sosReq.assignedAmbulanceId = nextCandidate.ambulance._id;
-      sosReq.allocationReason = nextCandidate.allocationReason;
-      sosReq.driverOfferExpiresAt = new Date(Date.now() + env.driverAcceptTimeoutSeconds * 1000);
-      await sosReq.save();
-
-      await sendNotification({
-        recipientId: nextCandidate.driver._id,
-        recipientRole: 'driver',
-        title: `Reassigned ${sosReq.priority} SOS Request`,
-        message: `${sosReq.emergencyType} at ${sosReq.pickupAddress} (${nextCandidate.distanceKm} km away).`,
-        type: 'sos',
-        relatedRequestId: sosReq._id,
-      });
-
-      const io = getSocketIO();
-      if (io) {
-        io.to(`driver:${nextCandidate.driver._id}`).emit('driver:incoming_request', {
-          request: sosReq,
-          distanceKm: nextCandidate.distanceKm,
-          etaMinutes: nextCandidate.etaMinutes,
-          countdownSeconds: env.driverAcceptTimeoutSeconds,
-          expiresAt: sosReq.driverOfferExpiresAt.toISOString(),
-        });
-      }
-    } else {
-      sosReq.assignedDriverId = null;
-      sosReq.assignedAmbulanceId = null;
-      sosReq.status = 'No Driver Available';
-      await sosReq.save();
-
-      await sendNotification({
-        recipientId: sosReq.userId,
-        recipientRole: 'user',
-        title: 'Reassignment Update',
-        message: 'No alternate verified drivers are currently available. Please call 112 / 108 immediately.',
-        type: 'sos',
-        relatedRequestId: sosReq._id,
-      });
-    }
-
-    res.json({ message: 'Request rejected and handled by allocation engine.', reassigned: Boolean(nextCandidate) });
   } catch (err) {
     next(err);
   }
@@ -417,15 +460,7 @@ router.post('/requests/:requestId/reject', requireVerifiedDriver, async (req, re
 router.post('/trips/:tripId/status', requireVerifiedDriver, async (req, res, next) => {
   try {
     const { status, note } = req.body;
-    const validTransitions = [
-      'Request Accepted',
-      'On the Way',
-      'Reached Pickup Location',
-      'Patient Onboard',
-      'Reached Hospital',
-      'Trip Completed',
-    ];
-    if (!validTransitions.includes(status)) {
+    if (!DRIVER_TRIP_STEPS.includes(status)) {
       return res.status(400).json({ message: 'Invalid trip status step.' });
     }
 
@@ -443,29 +478,77 @@ router.post('/trips/:tripId/status', requireVerifiedDriver, async (req, res, nex
     await trip.save();
 
     const amb = await Ambulance.findById(trip.ambulanceId);
+    const sosReq = await EmergencyRequest.findById(trip.requestId);
+    const patientMsg = note || PATIENT_STAGE_MESSAGES[status] || status;
+
+    // Fastly assign the nearest verified hospital within 20 km of the pickup location when ambulance reaches pickup
+    let assignedHospital = trip.hospitalId ? await Hospital.findById(trip.hospitalId) : null;
+    if (status === 'Driver Reached Pickup Location' && sosReq) {
+      const [pLng, pLat] = sosReq.pickupLocation?.coordinates || trip.pickupLocation?.coordinates || [];
+      if (Number.isFinite(pLat) && Number.isFinite(pLng)) {
+        const hospResult = await recommendHospitals({
+          lat: pLat,
+          lng: pLng,
+          emergencyType: sosReq.emergencyType,
+          preferredCategory: sosReq.preferredHospitalCategory,
+        });
+        const nearest = hospResult.recommendations[0];
+        if (nearest?.hospital) {
+          const prevHospitalId = trip.hospitalId ? String(trip.hospitalId) : null;
+          assignedHospital = await Hospital.findById(nearest.hospital._id);
+          trip.hospitalId = nearest.hospital._id;
+          trip.hospitalLocation = nearest.hospital.location;
+          await trip.save();
+
+          sosReq.recommendedHospitalId = nearest.hospital._id;
+          sosReq.hospitalRecommendationReason = nearest.recommendationReason;
+          await sosReq.save();
+
+          if (assignedHospital && prevHospitalId !== String(assignedHospital._id)) {
+            let consentedMed = null;
+            if (sosReq.shareMedicalHistoryConsent) {
+              consentedMed = await MedicalHistory.findOne({ userId: sosReq.userId });
+            }
+            await sendNotification({
+              recipientId: assignedHospital._id,
+              recipientRole: 'hospital',
+              title: 'Nearest Hospital Assigned — Incoming Ambulance',
+              message: `${amb?.type || ''} Ambulance ${amb?.registrationNumber || ''} reached pickup and is routing to your hospital (${nearest.distanceKm} km away).`,
+              type: 'hospital',
+              relatedTripId: trip._id,
+              relatedRequestId: sosReq._id,
+            });
+            const ioNow = getSocketIO();
+            if (ioNow) {
+              ioNow.to(`hospital:${assignedHospital._id}`).emit('hospital:incoming_ambulance', {
+                trip,
+                request: sosReq,
+                consentedMedicalHistory: consentedMed,
+              });
+            }
+          }
+        }
+      }
+    }
+
     const log = await TripStatusLog.create({
       tripId: trip._id,
       requestId: trip.requestId,
       status,
       updatedById: req.user._id,
       updatedByRole: 'driver',
-      note: note || '',
+      note: patientMsg,
       location: amb?.location || trip.currentAmbulanceLocation,
     });
 
-    const sosReq = await EmergencyRequest.findById(trip.requestId);
     if (sosReq) {
-      if (status === 'Trip Completed') {
-        sosReq.status = 'Completed';
-      } else {
-        sosReq.status = 'In Progress';
-      }
+      sosReq.currentTimelineStatus = status;
+      sosReq.status = status === 'Trip Completed' ? 'Completed' : 'In Progress';
       await sosReq.save();
     }
 
     if (status === 'Trip Completed') {
       stopSimulatedTripMovement(trip._id);
-      // Business Rule #4: Automatically restore Available status unless driver manually chose Offline
       const nextStatus = req.user.manualOffline ? 'Offline' : 'Available';
       req.user.availabilityStatus = nextStatus;
       req.user.completedTrips += 1;
@@ -477,6 +560,7 @@ router.post('/trips/:tripId/status', requireVerifiedDriver, async (req, res, nex
         await amb.save();
       }
 
+      const PaymentAndFine = require('../models/PaymentAndFine');
       await PaymentAndFine.create({
         invoiceNumber: `INV-${Date.now().toString().slice(-6)}`,
         requestId: trip.requestId,
@@ -497,7 +581,7 @@ router.post('/trips/:tripId/status', requireVerifiedDriver, async (req, res, nex
       recipientId: trip.userId,
       recipientRole: 'user',
       title: `Trip Update: ${status}`,
-      message: `Ambulance ${amb?.registrationNumber || ''} status updated to "${status}".`,
+      message: patientMsg,
       type: 'trip',
       relatedTripId: trip._id,
       relatedRequestId: trip.requestId,
@@ -505,7 +589,14 @@ router.post('/trips/:tripId/status', requireVerifiedDriver, async (req, res, nex
 
     const io = getSocketIO();
     if (io) {
-      const eventPayload = { tripId: String(trip._id), status, log, trip };
+      const eventPayload = {
+        requestId: String(trip.requestId),
+        tripId: String(trip._id),
+        status,
+        message: patientMsg,
+        log,
+        trip,
+      };
       io.to(`trip:${trip._id}`).emit('trip:status_update', eventPayload);
       io.to(`user:${trip.userId}`).emit('trip:status_update', eventPayload);
       if (trip.hospitalId) {

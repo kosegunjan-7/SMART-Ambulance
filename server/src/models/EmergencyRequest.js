@@ -1,6 +1,19 @@
 const mongoose = require('mongoose');
 const { geoPointSchema } = require('./sharedSchemas');
 
+const TIMELINE_STATUSES = [
+  'Request Submitted',
+  'Finding Available Ambulance',
+  'Ambulance Assigned',
+  'Driver Accepted',
+  'Ambulance On the Way',
+  'Driver Reached Pickup Location',
+  'Patient Onboard',
+  'Reached Hospital',
+  'Trip Completed',
+  'Cancelled',
+];
+
 const suspiciousFlagSchema = new mongoose.Schema(
   {
     rule: { type: String, required: true },
@@ -13,6 +26,7 @@ const suspiciousFlagSchema = new mongoose.Schema(
 const emergencyRequestSchema = new mongoose.Schema(
   {
     requestCode: { type: String, required: true, unique: true },
+    bookingType: { type: String, enum: ['SOS', 'Normal'], default: 'SOS' },
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     bookingForSelf: { type: Boolean, default: true },
     patientName: { type: String, required: true, trim: true },
@@ -24,6 +38,7 @@ const emergencyRequestSchema = new mongoose.Schema(
       enum: [
         'Accident',
         'Cardiac Emergency',
+        'Pregnancy',
         'Pregnancy Emergency',
         'General Medical Emergency',
         'Other',
@@ -38,6 +53,9 @@ const emergencyRequestSchema = new mongoose.Schema(
     },
     pickupAddress: { type: String, required: true, trim: true },
     pickupLocation: { type: geoPointSchema, required: true },
+    destinationAddress: { type: String, default: '', trim: true },
+    destinationLocation: { type: geoPointSchema, default: undefined },
+    scheduledFor: { type: Date, default: null },
     shareMedicalHistoryConsent: { type: Boolean, default: false },
     preferredHospitalCategory: {
       type: String,
@@ -72,6 +90,13 @@ const emergencyRequestSchema = new mongoose.Schema(
       ],
       default: 'Pending Allocation',
     },
+    currentTimelineStatus: {
+      type: String,
+      enum: TIMELINE_STATUSES,
+      default: 'Request Submitted',
+    },
+    notifiedDriverIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Driver' }],
+    dispatchRound: { type: Number, default: 1 },
     assignedAmbulanceId: { type: mongoose.Schema.Types.ObjectId, ref: 'Ambulance', default: null },
     assignedDriverId: { type: mongoose.Schema.Types.ObjectId, ref: 'Driver', default: null },
     recommendedHospitalId: { type: mongoose.Schema.Types.ObjectId, ref: 'Hospital', default: null },
@@ -79,6 +104,8 @@ const emergencyRequestSchema = new mongoose.Schema(
     allocationReason: { type: String, default: '' },
     rejectedByDriverIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Driver' }],
     driverOfferExpiresAt: { type: Date },
+    driverAcceptedAt: { type: Date },
+    isDeleted: { type: Boolean, default: false },
     cancellationDetails: {
       cancelledByRole: { type: String, default: '' },
       reason: { type: String, default: '' },
@@ -101,6 +128,8 @@ const emergencyRequestSchema = new mongoose.Schema(
 emergencyRequestSchema.index({ pickupLocation: '2dsphere' });
 emergencyRequestSchema.index({ userId: 1, createdAt: -1 });
 emergencyRequestSchema.index({ status: 1, priority: 1 });
+emergencyRequestSchema.index({ notifiedDriverIds: 1, status: 1 });
 emergencyRequestSchema.index({ isSuspiciousFlagged: 1, fraudReviewStatus: 1 });
 
 module.exports = mongoose.model('EmergencyRequest', emergencyRequestSchema);
+module.exports.TIMELINE_STATUSES = TIMELINE_STATUSES;

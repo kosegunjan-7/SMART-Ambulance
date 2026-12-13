@@ -15,30 +15,35 @@ const Notification = require('../models/Notification');
 const PaymentAndFine = require('../models/PaymentAndFine');
 const SystemConfig = require('../models/SystemConfig');
 const AuditLog = require('../models/AuditLog');
+const { fetchExternalDemoEnrichment, mockarooIndiaDataset } = require('./externalDataService');
 
 async function seedDemoDataIfEmpty() {
   const existingAdmin = await Admin.findOne();
   if (existingAdmin) {
-    return { seeded: false, message: 'Demo data already present.' };
+    return { seeded: false, message: 'Database records already present.' };
   }
 
-  console.log('[Seed] Populating Smart Ambulance System fictional DEMO DATA...');
-  const passwordHash = await bcrypt.hash('Demo@1234', 10);
+  console.log('[Seed] Populating Indore-focused Smart Ambulance System database...');
+  const passwordHash = await bcrypt.hash('Pass@1234', 10);
   const adminPasswordHash = await bcrypt.hash('Admin@1234', 10);
 
+  const ext = await fetchExternalDemoEnrichment(6);
+  const avatarPool = ext.randomUsers.map((u) => u.avatar).filter(Boolean);
+
   const admin = await Admin.create({
-    fullName: 'Dr. Kavita Deshmukh (Demo Admin)',
+    fullName: 'Dr. Kavita Deshmukh',
+    profilePicture: avatarPool[0] || '',
     phone: '+91-9000000001',
-    email: 'admin@smartambulance.demo',
+    email: 'admin@smartambulance.in',
     passwordHash: adminPasswordHash,
-    department: 'Central Emergency Command (Demo)',
+    department: 'Indore & India Emergency Command',
     aadhaar: {
       maskedNumber: 'XXXX-XXXX-9001',
       lastFour: '9001',
       consentGiven: true,
       consentTimestamp: new Date(),
-      verificationStatus: 'Verified (Demo)',
-      verificationNote: 'Mock demo verification only (not official UIDAI verification).',
+      verificationStatus: 'Verified',
+      verificationNote: 'Development verification flow only (not connected to official UIDAI).',
     },
   });
 
@@ -55,51 +60,50 @@ async function seedDemoDataIfEmpty() {
     updatedByAdminName: admin.fullName,
   });
 
-  // Sample Users (New Delhi demo coordinates around Connaught Place / AIIMS / Karol Bagh)
-  const users = await User.insertMany([
+  const baseUsers = [
     {
       fullName: 'Aarav Sharma',
-      phone: '+91-9000000101',
-      email: 'aarav.user@demo.local',
+      profilePicture: avatarPool[1] || '',
+      phone: '+91-9826000101',
+      email: 'aarav.sharma@patient.in',
       passwordHash,
       dateOfBirth: new Date('1994-05-14'),
       age: 32,
       gender: 'Male',
-      address: 'Block B, Connaught Place, New Delhi (Demo)',
+      address: 'Scheme No. 54, Vijay Nagar, Indore, Madhya Pradesh 452010',
       bloodGroup: 'O+',
       aadhaar: {
         maskedNumber: 'XXXX-XXXX-4101',
         lastFour: '4101',
         consentGiven: true,
         consentTimestamp: new Date(),
-        verificationStatus: 'Verified (Demo)',
+        verificationStatus: 'Verified',
       },
-      emergencyContacts: [
-        { name: 'Meera Sharma', relation: 'Spouse', phone: '+91-9000000191' },
-      ],
+      emergencyContacts: [{ name: 'Meera Sharma', relation: 'Spouse', phone: '+91-9826000191' }],
     },
     {
       fullName: 'Priya Nair',
-      phone: '+91-9000000102',
-      email: 'priya.user@demo.local',
+      profilePicture: avatarPool[2] || '',
+      phone: '+91-9826000102',
+      email: 'priya.nair@patient.in',
       passwordHash,
       dateOfBirth: new Date('1998-09-21'),
       age: 28,
       gender: 'Female',
-      address: 'Karol Bagh Sector 4, New Delhi (Demo)',
+      address: 'Old Palasia, Indore, Madhya Pradesh 452001',
       bloodGroup: 'A+',
       aadhaar: {
         maskedNumber: 'XXXX-XXXX-4102',
         lastFour: '4102',
         consentGiven: true,
         consentTimestamp: new Date(),
-        verificationStatus: 'Verified (Demo)',
+        verificationStatus: 'Verified',
       },
-      emergencyContacts: [
-        { name: 'Rohan Nair', relation: 'Brother', phone: '+91-9000000192' },
-      ],
+      emergencyContacts: [{ name: 'Rohan Nair', relation: 'Brother', phone: '+91-9826000192' }],
     },
-  ]);
+  ];
+
+  const users = await User.insertMany(baseUsers);
 
   await MedicalHistory.insertMany([
     {
@@ -108,7 +112,7 @@ async function seedDemoDataIfEmpty() {
       allergies: ['Penicillin'],
       chronicConditions: ['Mild Hypertension'],
       currentMedications: ['Amlodipine 5mg'],
-      notes: 'Demo medical record for emergency consent sharing.',
+      notes: 'Patient medical profile available for consented emergency handover.',
     },
     {
       userId: users[1]._id,
@@ -116,288 +120,230 @@ async function seedDemoDataIfEmpty() {
       allergies: ['None known'],
       chronicConditions: ['Asthma'],
       currentMedications: ['Salbutamol Inhaler'],
-      notes: 'Demo medical record.',
+      notes: 'Carry inhaler.',
     },
   ]);
 
-  // Sample Hospitals
-  const hospitals = await Hospital.insertMany([
-    {
-      hospitalName: 'Metro Apex Trauma & Cardiac Center (Demo)',
-      registrationNumber: 'HOSP-DL-DEMO-01',
-      category: 'Private',
-      address: 'Barakhamba Road, New Delhi (Demo)',
-      location: { type: 'Point', coordinates: [77.2245, 28.6304] },
-      contactNumber: '+91-11-40001001',
-      email: 'metro.hospital@demo.local',
-      passwordHash,
-      authorisedRepresentative: { name: 'Dr. Sandeep Verma', phone: '+91-9000000301' },
-      supportingDocs: ['demo_nabh_cert_01.pdf'],
-      departments: ['Emergency', 'Cardiology', 'Trauma', 'ICU'],
-      emergencyContact: '+91-11-40001099',
-      verificationStatus: 'Approved',
-      verifiedByAdminId: admin._id,
-      verifiedAt: new Date(),
-      ratingAverage: 4.7,
-      ratingCount: 12,
-      aadhaar: {
-        maskedNumber: 'XXXX-XXXX-7001',
-        lastFour: '7001',
-        consentGiven: true,
-        consentTimestamp: new Date(),
-        verificationStatus: 'Verified (Demo)',
-      },
-    },
-    {
-      hospitalName: 'Janata General Government Hospital (Demo)',
-      registrationNumber: 'HOSP-DL-DEMO-02',
-      category: 'Government',
-      address: 'Ansari Nagar East, New Delhi (Demo)',
-      location: { type: 'Point', coordinates: [77.2102, 28.5672] },
-      contactNumber: '+91-11-40002002',
-      email: 'janata.hospital@demo.local',
-      passwordHash,
-      authorisedRepresentative: { name: 'Dr. Anjali Rao', phone: '+91-9000000302' },
-      supportingDocs: ['demo_gov_reg_02.pdf'],
-      departments: ['Emergency', 'Trauma', 'Maternity', 'General Medicine'],
-      emergencyContact: '+91-11-40002099',
-      verificationStatus: 'Approved',
-      verifiedByAdminId: admin._id,
-      verifiedAt: new Date(),
-      ratingAverage: 4.5,
-      ratingCount: 18,
-      aadhaar: {
-        maskedNumber: 'XXXX-XXXX-7002',
-        lastFour: '7002',
-        consentGiven: true,
-        consentTimestamp: new Date(),
-        verificationStatus: 'Verified (Demo)',
-      },
-    },
-    {
-      hospitalName: 'Sunrise Maternity & Multi-Specialty (Demo)',
-      registrationNumber: 'HOSP-DL-DEMO-03',
-      category: 'Private',
-      address: 'Pusa Road, Rajendra Place, New Delhi (Demo)',
-      location: { type: 'Point', coordinates: [77.1815, 28.6425] },
-      contactNumber: '+91-11-40003003',
-      email: 'sunrise.hospital@demo.local',
-      passwordHash,
-      authorisedRepresentative: { name: 'Dr. Neha Kapoor', phone: '+91-9000000303' },
-      supportingDocs: ['demo_reg_03.pdf'],
-      departments: ['Emergency', 'Obstetrics & Gynecology', 'Pediatrics'],
-      emergencyContact: '+91-11-40003099',
-      verificationStatus: 'Pending',
-      aadhaar: {
-        maskedNumber: 'XXXX-XXXX-7003',
-        lastFour: '7003',
-        consentGiven: true,
-        consentTimestamp: new Date(),
-        verificationStatus: 'Pending',
-      },
-    },
-  ]);
+  const createdHospitals = [];
+  const createdDrivers = [];
+  const createdAmbulances = [];
 
-  await HospitalFacility.insertMany([
-    {
-      hospitalId: hospitals[0]._id,
-      emergencyDepartmentOpen: true,
-      emergencyBeds: { total: 30, available: 12 },
-      icuBeds: { total: 16, available: 5 },
-      ventilators: { total: 12, available: 4 },
-      traumaCare: true,
-      cardiacCare: true,
-      maternityCare: false,
-      otherFacilities: ['Cath Lab', 'CT Scan 24x7', 'Blood Bank'],
-      lastUpdatedAt: new Date(Date.now() - 25 * 60 * 1000),
-      updatedByStaffName: 'Nurse Supervisor R. Iyer (Demo)',
-      isSimulatedDemo: true,
-      updateHistory: [
-        { staffName: 'Nurse Supervisor R. Iyer (Demo)', summary: '12 ER beds, 5 ICU beds available', updatedAt: new Date(Date.now() - 25 * 60 * 1000) },
-      ],
-    },
-    {
-      hospitalId: hospitals[1]._id,
-      emergencyDepartmentOpen: true,
-      emergencyBeds: { total: 60, available: 18 },
-      icuBeds: { total: 24, available: 6 },
-      ventilators: { total: 18, available: 7 },
-      traumaCare: true,
-      cardiacCare: true,
-      maternityCare: true,
-      otherFacilities: ['24x7 Trauma Bay', 'NICU', 'Blood Bank'],
-      lastUpdatedAt: new Date(Date.now() - 8 * 60 * 60 * 1000), // Intentionally >6h to demonstrate stale timestamp indicator
-      updatedByStaffName: 'Duty Medical Officer K. Singh (Demo)',
-      isSimulatedDemo: true,
-      updateHistory: [
-        { staffName: 'Duty Medical Officer K. Singh (Demo)', summary: '18 ER beds, 6 ICU beds available', updatedAt: new Date(Date.now() - 8 * 60 * 60 * 1000) },
-      ],
-    },
-    {
-      hospitalId: hospitals[2]._id,
-      emergencyDepartmentOpen: true,
-      emergencyBeds: { total: 15, available: 7 },
-      icuBeds: { total: 6, available: 3 },
-      ventilators: { total: 4, available: 2 },
-      traumaCare: false,
-      cardiacCare: false,
-      maternityCare: true,
-      otherFacilities: ['Labor Suite', 'NICU'],
-      lastUpdatedAt: new Date(),
-      updatedByStaffName: 'Dr. Neha Kapoor (Demo)',
-      isSimulatedDemo: true,
-    },
-  ]);
+  const cities = ext.mockarooIndiaCities || mockarooIndiaDataset.cities;
 
-  // Sample Drivers & Ambulances
-  const drivers = await Driver.insertMany([
-    {
-      fullName: 'Vikram Singh (Demo Driver)',
-      phone: '+91-9000000201',
-      email: 'vikram.driver@demo.local',
-      passwordHash,
-      dateOfBirth: new Date('1989-03-11'),
-      age: 37,
-      gender: 'Male',
-      address: 'Minto Road Ambulance Bay, New Delhi (Demo)',
-      drivingLicenceNumber: 'DL-01-DEMO-202601',
-      drivingLicenceDoc: 'demo_dl_vikram.pdf',
-      vehicleRcDoc: 'demo_rc_dl01amb1001.pdf',
-      verificationStatus: 'Approved',
-      verifiedByAdminId: admin._id,
-      verifiedAt: new Date(),
-      availabilityStatus: 'Available',
-      ratingAverage: 4.8,
-      ratingCount: 15,
-      totalTrips: 24,
-      completedTrips: 23,
-      totalEarnings: 14250,
-      aadhaar: {
-        maskedNumber: 'XXXX-XXXX-5201',
-        lastFour: '5201',
-        consentGiven: true,
-        consentTimestamp: new Date(),
-        verificationStatus: 'Verified (Demo)',
-      },
-    },
-    {
-      fullName: 'Rajesh Kumar (Demo Driver)',
-      phone: '+91-9000000202',
-      email: 'rajesh.driver@demo.local',
-      passwordHash,
-      dateOfBirth: new Date('1991-07-19'),
-      age: 35,
-      gender: 'Male',
-      address: 'Patel Nagar Hub, New Delhi (Demo)',
-      drivingLicenceNumber: 'DL-02-DEMO-202602',
-      drivingLicenceDoc: 'demo_dl_rajesh.pdf',
-      vehicleRcDoc: 'demo_rc_dl01amb1002.pdf',
-      verificationStatus: 'Approved',
-      verifiedByAdminId: admin._id,
-      verifiedAt: new Date(),
-      availabilityStatus: 'Available',
-      ratingAverage: 4.6,
-      ratingCount: 9,
-      totalTrips: 14,
-      completedTrips: 14,
-      totalEarnings: 7850,
-      aadhaar: {
-        maskedNumber: 'XXXX-XXXX-5202',
-        lastFour: '5202',
-        consentGiven: true,
-        consentTimestamp: new Date(),
-        verificationStatus: 'Verified (Demo)',
-      },
-    },
-    {
-      fullName: 'Suresh Yadav (Pending Driver)',
-      phone: '+91-9000000203',
-      email: 'suresh.driver@demo.local',
-      passwordHash,
-      dateOfBirth: new Date('1995-11-05'),
-      age: 31,
-      gender: 'Male',
-      address: 'Laxmi Nagar, New Delhi (Demo)',
-      drivingLicenceNumber: 'DL-03-DEMO-202603',
-      drivingLicenceDoc: 'demo_dl_suresh.pdf',
-      vehicleRcDoc: 'demo_rc_dl01amb1003.pdf',
-      verificationStatus: 'Pending',
-      availabilityStatus: 'Offline',
-      aadhaar: {
-        maskedNumber: 'XXXX-XXXX-5203',
-        lastFour: '5203',
-        consentGiven: true,
-        consentTimestamp: new Date(),
-        verificationStatus: 'Pending',
-      },
-    },
-  ]);
+  for (const cityObj of cities) {
+    for (const h of cityObj.hospitals) {
+      const hosp = await Hospital.create({
+        hospitalName: h.hospitalName,
+        registrationNumber: h.registrationNumber,
+        category: h.category,
+        address: h.address,
+        city: cityObj.city,
+        dataSource: h.dataSource || 'OpenStreetMap Nominatim',
+        location: { type: 'Point', coordinates: [h.lng, h.lat] },
+        contactNumber: h.contactNumber,
+        email: h.email,
+        passwordHash,
+        authorisedRepresentative: { name: h.repName, phone: h.repPhone },
+        authorizedStaff: [
+          { name: h.repName, role: 'Hospital Admin', staffCode: 'STF-01', isAuthorized: true },
+          { name: 'Dr. Duty Medical Officer', role: 'Emergency Doctor', staffCode: 'STF-02', isAuthorized: true },
+        ],
+        supportingDocs: [`${h.registrationNumber.toLowerCase()}_registration.pdf`],
+        departments: h.departments,
+        emergencyContact: h.contactNumber,
+        verificationStatus: 'Approved',
+        verifiedByAdminId: admin._id,
+        verifiedAt: new Date(),
+        ratingAverage: h.category === 'Private' ? 4.7 : 4.5,
+        ratingCount: 14,
+        aadhaar: {
+          maskedNumber: 'XXXX-XXXX-7001',
+          lastFour: '7001',
+          consentGiven: true,
+          consentTimestamp: new Date(),
+          verificationStatus: 'Verified',
+        },
+      });
+      createdHospitals.push(hosp);
 
-  const ambulances = await Ambulance.insertMany([
-    {
-      registrationNumber: 'DL-01-AMB-1001',
-      type: 'ALS',
-      modelName: 'Force Traveller ICU Edition (Demo)',
-      driverId: drivers[0]._id,
-      status: 'Available',
-      equipment: {
-        oxygenCylinder: true,
-        defibrillator: true,
-        stretcher: true,
-        ventilator: true,
-        firstAid: true,
-        otherEquipment: ['Multipara Monitor', 'Suction Pump'],
-      },
-      location: { type: 'Point', coordinates: [77.2167, 28.6289] },
-      isSimulatedDemo: true,
-      ratingAverage: 4.8,
-      ratingCount: 15,
-    },
-    {
-      registrationNumber: 'DL-01-AMB-1002',
-      type: 'BLS',
-      modelName: 'Tata Winger Ambulance (Demo)',
-      driverId: drivers[1]._id,
-      status: 'Available',
-      equipment: {
-        oxygenCylinder: true,
-        defibrillator: false,
-        stretcher: true,
-        ventilator: false,
-        firstAid: true,
-        otherEquipment: ['Splints', 'Pulse Oximeter'],
-      },
-      location: { type: 'Point', coordinates: [77.191, 28.641] },
-      isSimulatedDemo: true,
-      ratingAverage: 4.6,
-      ratingCount: 9,
-    },
-    {
-      registrationNumber: 'DL-01-AMB-1003',
-      type: 'BLS',
-      modelName: 'Maruti Eeco MedVan (Demo)',
-      driverId: drivers[2]._id,
-      status: 'Offline',
-      equipment: {
-        oxygenCylinder: true,
-        defibrillator: false,
-        stretcher: true,
-        ventilator: false,
-        firstAid: true,
-        otherEquipment: [],
-      },
-      location: { type: 'Point', coordinates: [77.277, 28.630] },
-      isSimulatedDemo: true,
-    },
-  ]);
+      const isStaleCheck = h.registrationNumber === 'HOSP-MP-IDR-04';
+      const updatedTime = isStaleCheck
+        ? new Date(Date.now() - 8 * 60 * 60 * 1000)
+        : new Date(Date.now() - 25 * 60 * 1000);
 
-  await Driver.findByIdAndUpdate(drivers[0]._id, { ambulanceId: ambulances[0]._id });
-  await Driver.findByIdAndUpdate(drivers[1]._id, { ambulanceId: ambulances[1]._id });
-  await Driver.findByIdAndUpdate(drivers[2]._id, { ambulanceId: ambulances[2]._id });
+      await HospitalFacility.create({
+        hospitalId: hosp._id,
+        emergencyDepartmentOpen: true,
+        emergencyBeds: { total: h.erTotal, available: h.erAvail },
+        icuBeds: { total: h.icuTotal, available: h.icuAvail },
+        ventilators: { total: h.ventTotal, available: h.ventAvail },
+        traumaCare: h.traumaCare,
+        cardiacCare: h.cardiacCare,
+        maternityCare: h.maternityCare,
+        otherFacilities: ['24x7 Pharmacy', 'Blood Bank', 'CT Scan'],
+        lastUpdatedAt: updatedTime,
+        updatedByStaffName: h.repName,
+        updatedByStaffRole: 'Hospital Admin',
+        facilityVerificationStatus: h.facilityVerificationStatus || 'Pending Verification',
+        updateHistory: [
+          {
+            staffName: h.repName,
+            staffRole: 'Hospital Admin',
+            summary: `${h.erAvail}/${h.erTotal} ER beds, ${h.icuAvail}/${h.icuTotal} ICU beds reported`,
+            reviewStatus: h.facilityVerificationStatus === 'Verified by Admin' ? 'Approved' : 'Pending Review',
+            updatedAt: updatedTime,
+          },
+        ],
+      });
+    }
 
-  // Sample completed Emergency Request + Trip + Rating + Invoice + Complaint + Notifications
+    for (const a of cityObj.ambulances) {
+      // Drivers have NO profile pictures (per Driver Portal requirement)
+      const drv = await Driver.create({
+        fullName: a.driverName,
+        profilePicture: '',
+        phone: a.phone,
+        email: a.driverEmail,
+        passwordHash,
+        dateOfBirth: new Date('1990-05-12'),
+        age: 36,
+        gender: 'Male',
+        address: a.address,
+        drivingLicenceNumber: a.dl,
+        drivingLicenceDoc: `dl_${a.dl.toLowerCase()}.pdf`,
+        vehicleRcDoc: `rc_${a.reg.toLowerCase()}.pdf`,
+        verificationStatus: 'Approved',
+        verifiedByAdminId: admin._id,
+        verifiedAt: new Date(),
+        availabilityStatus: 'Available',
+        ratingAverage: a.type === 'ALS' ? 4.8 : 4.6,
+        ratingCount: 12,
+        totalTrips: 18,
+        completedTrips: 17,
+        totalEarnings: 11200,
+        aadhaar: {
+          maskedNumber: 'XXXX-XXXX-5201',
+          lastFour: '5201',
+          consentGiven: true,
+          consentTimestamp: new Date(),
+          verificationStatus: 'Verified',
+        },
+      });
+
+      const amb = await Ambulance.create({
+        registrationNumber: a.reg,
+        type: a.type,
+        modelName: a.model,
+        driverId: drv._id,
+        city: cityObj.city,
+        allowBlsFallback: false,
+        verificationStatus: 'Approved',
+        status: 'Available',
+        equipment: {
+          oxygenCylinder: true,
+          defibrillator: a.type === 'ALS',
+          stretcher: true,
+          ventilator: a.type === 'ALS',
+          firstAid: true,
+          otherEquipment: a.type === 'ALS' ? ['Multipara Monitor', 'Suction Pump'] : ['Pulse Oximeter'],
+        },
+        location: { type: 'Point', coordinates: [a.lng, a.lat] },
+        isSimulatedDemo: false,
+        ratingAverage: a.type === 'ALS' ? 4.8 : 4.6,
+        ratingCount: 12,
+      });
+
+      drv.ambulanceId = amb._id;
+      await drv.save();
+      createdDrivers.push(drv);
+      createdAmbulances.push(amb);
+    }
+  }
+
+  // One pending Indore driver & one pending Indore hospital (Ashadeep Hospital from OSM)
+  const pendingDrv = await Driver.create({
+    fullName: 'Suresh Yadav',
+    profilePicture: '',
+    phone: '+91-9826000299',
+    email: 'suresh.driver@ambulance.in',
+    passwordHash,
+    dateOfBirth: new Date('1995-11-05'),
+    age: 31,
+    gender: 'Male',
+    address: 'Bhanwarkuan, Indore, Madhya Pradesh',
+    drivingLicenceNumber: 'MP-09-202699',
+    drivingLicenceDoc: 'dl_mp09_202699.pdf',
+    vehicleRcDoc: 'rc_mp09_1099.pdf',
+    verificationStatus: 'Pending',
+    availabilityStatus: 'Offline',
+    aadhaar: {
+      maskedNumber: 'XXXX-XXXX-5299',
+      lastFour: '5299',
+      consentGiven: true,
+      consentTimestamp: new Date(),
+      verificationStatus: 'Verification Pending',
+    },
+  });
+
+  const pendingAmb = await Ambulance.create({
+    registrationNumber: 'MP-09-AMB-1099',
+    type: 'BLS',
+    modelName: 'Maruti Eeco MedVan',
+    driverId: pendingDrv._id,
+    city: 'Indore',
+    verificationStatus: 'Pending',
+    status: 'Offline',
+    location: { type: 'Point', coordinates: [75.864, 22.695] },
+    isSimulatedDemo: false,
+  });
+  pendingDrv.ambulanceId = pendingAmb._id;
+  await pendingDrv.save();
+
+  const pendingHosp = await Hospital.create({
+    hospitalName: 'Ashadeep Hospital',
+    registrationNumber: 'HOSP-MP-IDR-10',
+    category: 'Private',
+    address: 'Old A. B. Road, Indore City, Indore, Madhya Pradesh 452010',
+    city: 'Indore',
+    dataSource: 'OpenStreetMap Nominatim',
+    location: { type: 'Point', coordinates: [75.8914441, 22.7637651] },
+    contactNumber: '+91-731-4001010',
+    email: 'ashadeep.indore@hospital.in',
+    passwordHash,
+    authorisedRepresentative: { name: 'Dr. Neha Kapoor', phone: '+91-9425001010' },
+    authorizedStaff: [{ name: 'Dr. Neha Kapoor', role: 'Hospital Admin', staffCode: 'STF-01', isAuthorized: true }],
+    supportingDocs: ['ashadeep_indore_reg.pdf'],
+    departments: ['Emergency', 'General Medicine', 'Maternity'],
+    emergencyContact: '+91-731-4001099',
+    verificationStatus: 'Pending',
+    aadhaar: {
+      maskedNumber: 'XXXX-XXXX-7010',
+      lastFour: '7010',
+      consentGiven: true,
+      consentTimestamp: new Date(),
+      verificationStatus: 'Verification Pending',
+    },
+  });
+  await HospitalFacility.create({
+    hospitalId: pendingHosp._id,
+    emergencyDepartmentOpen: true,
+    emergencyBeds: { total: 15, available: 6 },
+    icuBeds: { total: 6, available: 2 },
+    ventilators: { total: 4, available: 1 },
+    maternityCare: true,
+    updatedByStaffName: 'Dr. Neha Kapoor',
+    updatedByStaffRole: 'Hospital Admin',
+    facilityVerificationStatus: 'Pending Verification',
+  });
+
+  // Historical completed trip in Indore with real timestamps
+  const indoreHosp = createdHospitals.find((h) => h.registrationNumber === 'HOSP-MP-IDR-02') || createdHospitals[0];
+  const createdTime = new Date(Date.now() - 86400000);
+  const acceptedTime = new Date(Date.now() - 86400000 + 180000); // 3 minutes actual response time
+
   const sampleReq = await EmergencyRequest.create({
-    requestCode: 'SOS-DEMO-1001',
+    requestCode: 'SOS-IDR-1001',
+    bookingType: 'SOS',
     userId: users[0]._id,
     bookingForSelf: true,
     patientName: users[0].fullName,
@@ -406,8 +352,8 @@ async function seedDemoDataIfEmpty() {
     patientGender: 'Male',
     emergencyType: 'Cardiac Emergency',
     priority: 'Critical',
-    pickupAddress: 'Connaught Place Inner Circle, New Delhi (Demo)',
-    pickupLocation: { type: 'Point', coordinates: [77.2195, 28.6328] },
+    pickupAddress: 'Vijay Nagar Square, Indore, Madhya Pradesh 452010',
+    pickupLocation: { type: 'Point', coordinates: [75.8937, 22.7533] },
     shareMedicalHistoryConsent: true,
     preferredHospitalCategory: 'Any',
     preferredAmbulanceType: 'ALS',
@@ -422,26 +368,31 @@ async function seedDemoDataIfEmpty() {
     },
     paymentDeferredForCritical: true,
     status: 'Completed',
-    assignedAmbulanceId: ambulances[0]._id,
-    assignedDriverId: drivers[0]._id,
-    recommendedHospitalId: hospitals[0]._id,
-    hospitalRecommendationReason: '1.2 km away • Private hospital • ED Open • Cardiac Care available • 12 ER beds (DEMO)',
-    allocationReason: 'ALS unit (DL-01-AMB-1001) • 0.6 km away • ALS critical-care equipped',
+    currentTimelineStatus: 'Trip Completed',
+    notifiedDriverIds: [createdDrivers[0]._id],
+    assignedAmbulanceId: createdAmbulances[0]._id,
+    assignedDriverId: createdDrivers[0]._id,
+    recommendedHospitalId: indoreHosp._id,
+    hospitalRecommendationReason: '1.2 km by road • Private hospital • ED Open • Cardiac Care available',
+    allocationReason: 'ALS unit (MP-09-AMB-1001) • Verified driver • ALS critical-care equipped',
+    driverAcceptedAt: acceptedTime,
+    createdAt: createdTime,
+    updatedAt: acceptedTime,
   });
 
   const sampleTrip = await Trip.create({
-    tripCode: 'TRP-DEMO-1001',
+    tripCode: 'TRP-IDR-1001',
     requestId: sampleReq._id,
     userId: users[0]._id,
-    driverId: drivers[0]._id,
-    ambulanceId: ambulances[0]._id,
-    hospitalId: hospitals[0]._id,
+    driverId: createdDrivers[0]._id,
+    ambulanceId: createdAmbulances[0]._id,
+    hospitalId: indoreHosp._id,
     hospitalDecision: 'Accepted',
-    hospitalDecisionAt: new Date(Date.now() - 86400000),
+    hospitalDecisionAt: acceptedTime,
     currentStatus: 'Trip Completed',
-    pickupLocation: { type: 'Point', coordinates: [77.2195, 28.6328] },
-    hospitalLocation: hospitals[0].location,
-    currentAmbulanceLocation: hospitals[0].location,
+    pickupLocation: { type: 'Point', coordinates: [75.8937, 22.7533] },
+    hospitalLocation: indoreHosp.location,
+    currentAmbulanceLocation: indoreHosp.location,
     estimatedDistanceKm: 5,
     estimatedEtaMinutes: 0,
     finalFareBreakdown: {
@@ -453,56 +404,70 @@ async function seedDemoDataIfEmpty() {
       totalAmount: 875,
     },
     shareMedicalHistoryConsent: true,
-    startedAt: new Date(Date.now() - 86400000),
+    startedAt: acceptedTime,
     completedAt: new Date(Date.now() - 84600000),
   });
 
-  await TripStatusLog.insertMany([
-    { tripId: sampleTrip._id, requestId: sampleReq._id, status: 'Request Accepted', updatedById: drivers[0]._id, updatedByRole: 'driver', note: 'Accepted demo critical dispatch', timestamp: new Date(Date.now() - 86400000) },
-    { tripId: sampleTrip._id, requestId: sampleReq._id, status: 'On the Way', updatedById: drivers[0]._id, updatedByRole: 'driver', timestamp: new Date(Date.now() - 86100000) },
-    { tripId: sampleTrip._id, requestId: sampleReq._id, status: 'Reached Pickup Location', updatedById: drivers[0]._id, updatedByRole: 'driver', timestamp: new Date(Date.now() - 85700000) },
-    { tripId: sampleTrip._id, requestId: sampleReq._id, status: 'Patient Onboard', updatedById: drivers[0]._id, updatedByRole: 'driver', timestamp: new Date(Date.now() - 85400000) },
-    { tripId: sampleTrip._id, requestId: sampleReq._id, status: 'Reached Hospital', updatedById: drivers[0]._id, updatedByRole: 'driver', timestamp: new Date(Date.now() - 84900000) },
-    { tripId: sampleTrip._id, requestId: sampleReq._id, status: 'Trip Completed', updatedById: drivers[0]._id, updatedByRole: 'driver', timestamp: new Date(Date.now() - 84600000) },
-  ]);
+  const baseTs = createdTime.getTime();
+  const stages = [
+    'Request Submitted',
+    'Finding Available Ambulance',
+    'Ambulance Assigned',
+    'Driver Accepted',
+    'Ambulance On the Way',
+    'Driver Reached Pickup Location',
+    'Patient Onboard',
+    'Reached Hospital',
+    'Trip Completed',
+  ];
+  await TripStatusLog.insertMany(
+    stages.map((st, idx) => ({
+      tripId: idx >= 3 ? sampleTrip._id : null,
+      requestId: sampleReq._id,
+      status: st,
+      updatedById: idx < 3 ? users[0]._id : createdDrivers[0]._id,
+      updatedByRole: idx === 0 ? 'user' : idx < 3 ? 'system' : 'driver',
+      timestamp: new Date(baseTs + idx * 180000),
+    }))
+  );
 
   await PaymentAndFine.create({
-    invoiceNumber: 'INV-DEMO-1001',
+    invoiceNumber: 'INV-IDR-1001',
     requestId: sampleReq._id,
     tripId: sampleTrip._id,
     userId: users[0]._id,
-    driverId: drivers[0]._id,
+    driverId: createdDrivers[0]._id,
     type: 'Trip Fare',
     amount: 875,
     breakdown: { baseFare: 250, distanceCharge: 125, prioritySurcharge: 200, equipmentCharge: 300 },
     status: 'Paid (Demo)',
-    notes: 'Demo trip fare invoice',
+    notes: 'Completed cardiac emergency transfer in Indore',
   });
 
   await Rating.create({
     tripId: sampleTrip._id,
     userId: users[0]._id,
-    driverId: drivers[0]._id,
-    ambulanceId: ambulances[0]._id,
-    hospitalId: hospitals[0]._id,
+    driverId: createdDrivers[0]._id,
+    ambulanceId: createdAmbulances[0]._id,
+    hospitalId: indoreHosp._id,
     driverRating: 5,
     ambulanceRating: 5,
     hospitalRating: 5,
-    comment: 'Very fast ALS response and smooth hospital handover at Metro Apex (Demo).',
+    comment: 'Prompt ALS response near Vijay Nagar and smooth hospital handover.',
   });
 
   await Complaint.create({
-    complaintCode: 'CMP-DEMO-1001',
+    complaintCode: 'CMP-IDR-1001',
     tripId: sampleTrip._id,
     requestId: sampleReq._id,
     submittedById: users[1]._id,
     submittedByRole: 'user',
     submittedByName: users[1].fullName,
-    againstId: drivers[1]._id,
+    againstId: createdDrivers[1]._id,
     againstRole: 'driver',
     category: 'Delayed Response',
-    description: 'Demo sample complaint: Ambulance took 4 minutes extra due to traffic junction.',
-    supportingInfo: 'Trip reference demo',
+    description: 'Traffic delay reported near Palasia junction.',
+    supportingInfo: 'Trip reference IND-1001',
     status: 'Open',
   });
 
@@ -510,29 +475,29 @@ async function seedDemoDataIfEmpty() {
     {
       recipientId: users[0]._id,
       recipientRole: 'user',
-      title: 'Welcome to Smart Ambulance System (Demo)',
-      message: 'Your demo profile is ready. In life-threatening emergencies, always call 112 / 108.',
+      title: 'Welcome to Smart Ambulance System',
+      message: 'Indore emergency & normal ambulance booking is active. In life-threatening emergencies, also call 112 or 108.',
       type: 'system',
     },
     {
-      recipientId: drivers[0]._id,
+      recipientId: createdDrivers[0]._id,
       recipientRole: 'driver',
-      title: 'Driver Account Approved',
-      message: 'Your driving licence & RC have been verified by Admin. Toggle Online to receive SOS requests.',
+      title: 'Driver Verification Approved',
+      message: 'Your driving licence and vehicle RC are verified. Stay Online to receive ALS & general dispatch alerts.',
       type: 'verification',
     },
     {
-      recipientId: hospitals[0]._id,
+      recipientId: indoreHosp._id,
       recipientRole: 'hospital',
       title: 'Hospital Portal Active',
-      message: 'Please keep ER & ICU bed counts updated regularly so timestamps remain fresh.',
+      message: 'Keep Emergency Department, ER beds, and ICU counts updated with staff verification.',
       type: 'hospital',
     },
     {
       recipientId: admin._id,
       recipientRole: 'admin',
       title: 'Pending Verifications',
-      message: '1 driver (Suresh Yadav) and 1 hospital (Sunrise Maternity) are awaiting document verification.',
+      message: '1 Indore driver (Suresh Yadav) and 1 Indore hospital (Ashadeep Hospital) await verification.',
       type: 'verification',
     },
   ]);
@@ -541,12 +506,12 @@ async function seedDemoDataIfEmpty() {
     actorId: admin._id,
     actorRole: 'admin',
     actorName: admin.fullName,
-    action: 'SYSTEM_SEED_DEMO_DATA',
+    action: 'SYSTEM_SEED_INDORE_DATA',
     targetType: 'System',
-    details: { note: 'Initial fictional demo dataset created.' },
+    details: { hospitalsCount: createdHospitals.length, ambulancesCount: createdAmbulances.length },
   });
 
-  console.log('[Seed] Fictional DEMO DATA seeded successfully.');
+  console.log(`[Seed] Seeded ${createdHospitals.length} verified hospitals & ${createdAmbulances.length} ambulances (Indore primary focus).`);
   return { seeded: true };
 }
 

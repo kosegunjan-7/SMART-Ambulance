@@ -6,6 +6,8 @@ const Trip = require('../models/Trip');
 const TripStatusLog = require('../models/TripStatusLog');
 const { getFareConfig } = require('../services/pricingService');
 const { getDbMode } = require('../config/db');
+const { searchIndiaLocations, reverseGeocodeIndia } = require('../services/geocodingService');
+const { getOsrmRoute } = require('../services/osrmService');
 
 const router = express.Router();
 
@@ -13,7 +15,7 @@ const router = express.Router();
 router.get('/health', (_req, res) => {
   res.json({
     status: 'ok',
-    service: 'Smart Ambulance System API',
+    service: 'Smart Ambulance System India API',
     dbMode: getDbMode(),
     demoNotice: 'Demo mode uses simulated GPS & bed availability where marked DEMO DATA.',
     timestamp: new Date().toISOString(),
@@ -25,6 +27,50 @@ router.get('/fare-config', async (_req, res, next) => {
   try {
     const config = await getFareConfig();
     res.json({ config });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/public/geocode/search?q=Pune
+router.get('/geocode/search', async (req, res, next) => {
+  try {
+    const q = String(req.query.q || '').trim();
+    if (q.length < 2) return res.json({ results: [] });
+    const results = await searchIndiaLocations(q);
+    res.json({ results });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/public/geocode/reverse?lat=...&lng=...
+router.get('/geocode/reverse', async (req, res, next) => {
+  try {
+    const lat = Number(req.query.lat);
+    const lng = Number(req.query.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+      return res.status(400).json({ message: 'Valid lat and lng are required.' });
+    }
+    const address = await reverseGeocodeIndia(lat, lng);
+    res.json({ address });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/public/route?fromLat=...&fromLng=...&toLat=...&toLng=...
+router.get('/route', async (req, res, next) => {
+  try {
+    const fromLat = Number(req.query.fromLat);
+    const fromLng = Number(req.query.fromLng);
+    const toLat = Number(req.query.toLat);
+    const toLng = Number(req.query.toLng);
+    if (![fromLat, fromLng, toLat, toLng].every(Number.isFinite)) {
+      return res.status(400).json({ message: 'Valid origin and destination coordinates required.' });
+    }
+    const route = await getOsrmRoute({ lat: fromLat, lng: fromLng }, { lat: toLat, lng: toLng });
+    res.json({ route });
   } catch (err) {
     next(err);
   }
@@ -56,7 +102,7 @@ router.get('/track/:token', async (req, res, next) => {
       .populate('driverId', 'fullName phone ratingAverage profilePicture')
       .populate('ambulanceId', 'registrationNumber type modelName location')
       .populate('hospitalId', 'hospitalName address contactNumber category location')
-      .populate('requestId', 'requestCode emergencyType priority pickupAddress patientName');
+      .populate('requestId', 'requestCode emergencyType priority pickupAddress patientName currentTimelineStatus');
 
     if (!trip) {
       return res.status(404).json({ message: 'Tracking link not found.' });
@@ -65,7 +111,7 @@ router.get('/track/:token', async (req, res, next) => {
       return res.status(410).json({ message: 'This live tracking link has expired.' });
     }
 
-    const timeline = await TripStatusLog.find({ tripId: trip._id }).sort({ timestamp: 1 });
+    const timeline = await TripStatusLog.find({ requestId: trip.requestId?._id || trip.requestId }).sort({ timestamp: 1 });
     res.json({ trip, timeline });
   } catch (err) {
     next(err);
