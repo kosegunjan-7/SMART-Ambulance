@@ -23,7 +23,7 @@ const paymentAndFineSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ['Pending', 'Paid (Demo)', 'Waived', 'Deferred (Critical)'],
+      enum: ['Pending', 'Paid', 'Paid (Demo)', 'Waived', 'Deferred (Critical)'],
       default: 'Pending',
     },
     notes: { type: String, default: '' },

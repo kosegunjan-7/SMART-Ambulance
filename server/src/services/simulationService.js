@@ -1,6 +1,7 @@
 const Ambulance = require('../models/Ambulance');
 const Trip = require('../models/Trip');
 const { haversineDistanceKm } = require('./pricingService');
+const { evaluateGeofenceAndSync, registerStopSimulation } = require('./tripSyncService');
 
 const activeSimulations = new Map();
 
@@ -13,9 +14,19 @@ function interpolatePoint(startLngLat, endLngLat, fraction) {
   ];
 }
 
+function stopSimulatedTripMovement(tripId) {
+  const key = String(tripId);
+  const existing = activeSimulations.get(key);
+  if (existing) {
+    clearInterval(existing);
+    activeSimulations.delete(key);
+  }
+}
+
+registerStopSimulation(stopSimulatedTripMovement);
+
 function startSimulatedTripMovement({ tripId, io }) {
   stopSimulatedTripMovement(tripId);
-  let step = 0;
 
   const timer = setInterval(async () => {
     try {
@@ -38,12 +49,23 @@ function startSimulatedTripMovement({ tripId, io }) {
 
       if (!targetCoords) return;
 
-      const currentCoords = amb.location?.coordinates || [77.209, 28.6139];
+      const currentCoords = amb.location?.coordinates || [75.8577, 22.7196];
       const distKm = haversineDistanceKm(currentCoords[1], currentCoords[0], targetCoords[1], targetCoords[0]);
-      if (distKm < 0.08) return;
+      if (distKm < 0.08) {
+        await evaluateGeofenceAndSync({
+          trip,
+          driverId: trip.driverId,
+          lat: currentCoords[1],
+          lng: currentCoords[0],
+          movedKm: 0,
+          io,
+        });
+        return;
+      }
 
-      step += 1;
-      const nextCoords = interpolatePoint(currentCoords, targetCoords, 0.18);
+      const nextCoords = interpolatePoint(currentCoords, targetCoords, 0.25);
+      const movedKm = haversineDistanceKm(currentCoords[1], currentCoords[0], nextCoords[1], nextCoords[0]);
+
       amb.location = { type: 'Point', coordinates: nextCoords };
       amb.locationUpdatedAt = new Date();
       amb.isSimulatedDemo = true;
@@ -74,21 +96,21 @@ function startSimulatedTripMovement({ tripId, io }) {
         }
         io.to('role:admin').emit('ambulance:location_update', payload);
       }
+
+      await evaluateGeofenceAndSync({
+        trip,
+        driverId: trip.driverId,
+        lat: nextCoords[1],
+        lng: nextCoords[0],
+        movedKm,
+        io,
+      });
     } catch (err) {
       console.error('[Simulation] Error:', err.message);
     }
   }, 4000);
 
   activeSimulations.set(String(tripId), timer);
-}
-
-function stopSimulatedTripMovement(tripId) {
-  const key = String(tripId);
-  const existing = activeSimulations.get(key);
-  if (existing) {
-    clearInterval(existing);
-    activeSimulations.delete(key);
-  }
 }
 
 module.exports = {

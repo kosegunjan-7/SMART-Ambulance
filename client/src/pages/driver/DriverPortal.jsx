@@ -173,15 +173,30 @@ export default function DriverPortal() {
           : prev
       );
     };
+    const onStatusUpdate = (payload) => {
+      if (payload?.status) {
+        addToast(t(`timeline.${payload.status}`, { defaultValue: payload.status }), 'info');
+      }
+      loadDashboard();
+      loadHistory();
+    };
+    const onReconnect = () => {
+      loadDashboard();
+      loadHistory();
+    };
     socket.on('driver:incoming_request', onIncoming);
     socket.on('trip:cancelled', onCancelled);
     socket.on('driver:request_taken', onRequestTaken);
     socket.on('trip:location_update', onLocation);
+    socket.on('trip:status_update', onStatusUpdate);
+    socket.on('connect', onReconnect);
     return () => {
       socket.off('driver:incoming_request', onIncoming);
       socket.off('trip:cancelled', onCancelled);
       socket.off('driver:request_taken', onRequestTaken);
       socket.off('trip:location_update', onLocation);
+      socket.off('trip:status_update', onStatusUpdate);
+      socket.off('connect', onReconnect);
     };
   }, [socket]);
 
@@ -519,7 +534,7 @@ export default function DriverPortal() {
             <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
               <h2 className="font-extrabold text-lg text-slate-900">{t('nav.incomingRequests')}</h2>
               {dash.incomingRequests.length === 0 ? (
-                <EmptyState title="No incoming requests right now" />
+                <EmptyState title={t('driver.noIncoming')} />
               ) : (
                 <div className="space-y-3">
                   {dash.incomingRequests.map((req) => (
@@ -560,7 +575,7 @@ export default function DriverPortal() {
           {activeTab === 'navigation' && (
             <div className="space-y-5">
               {!activeTrip ? (
-                <EmptyState icon={Navigation} title="No active trip" subtitle="Accept an incoming request to start pickup and hospital navigation." />
+                <EmptyState icon={Navigation} title={t('driver.noActiveTrip')} subtitle={t('driver.noActiveTripSub')} />
               ) : (
                 <div className="grid lg:grid-cols-3 gap-5">
                   <div className="lg:col-span-2 space-y-4">
@@ -603,7 +618,8 @@ export default function DriverPortal() {
 
                   <div className="space-y-4">
                     <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
-                      <h3 className="font-bold text-sm text-slate-900">One-Tap Trip Status Controls</h3>
+                      <h3 className="font-bold text-sm text-slate-900">{t('driver.oneTapControls')}</h3>
+                      <p className="text-[11px] text-slate-500">{t('driver.autoSyncNote')}</p>
                       <div className="grid grid-cols-1 gap-2">
                         {TRIP_STEPS.map((step, idx) => {
                           const completed = idx <= currentStepIdx;
@@ -622,7 +638,7 @@ export default function DriverPortal() {
                                   : 'bg-slate-100 text-slate-400 cursor-not-allowed'
                               }`}
                             >
-                              <span>{idx + 1}. {step}</span>
+                              <span>{idx + 1}. {t(`timeline.${step}`, { defaultValue: step })}</span>
                               {completed && <CheckCircle2 className="w-4 h-4" />}
                             </button>
                           );
@@ -631,7 +647,7 @@ export default function DriverPortal() {
                     </div>
 
                     <div className="bg-white rounded-2xl border border-slate-200 p-5 text-xs space-y-1.5">
-                      <div className="font-bold text-sm text-slate-900">Destination Hospital</div>
+                      <div className="font-bold text-sm text-slate-900">{t('driver.destHospital')}</div>
                       <div><strong>{activeTrip.hospitalId?.hospitalName || 'Auto-assigned upon reaching pickup'}</strong></div>
                       {activeTrip.hospitalId?.address && <div>{activeTrip.hospitalId.address}</div>}
                       <div>Hospital Decision: <strong>{activeTrip.hospitalDecision}</strong></div>
@@ -774,36 +790,31 @@ export default function DriverPortal() {
             </div>
           )}
 
-          {/* DRIVER PROFILE TAB (NO photo upload or display) */}
+          {/* DRIVER PROFILE TAB */}
           {activeTab === 'profile' && (
             <form onSubmit={saveProfile} className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4 max-w-2xl">
-              <div className="flex items-center gap-3">
-                <div className="w-12 h-12 rounded-full bg-[#1565C0] text-white font-extrabold flex items-center justify-center text-base">
-                  {(driver?.fullName || 'D').split(' ').slice(0, 2).map((s) => s[0]).join('').toUpperCase()}
-                </div>
-                <div>
-                  <h2 className="font-extrabold text-lg text-slate-900">Driver Profile & Licence Details</h2>
-                  <p className="text-xs text-slate-500">Profile photos are disabled for driver accounts; initials avatar is used.</p>
-                </div>
+              <div>
+                <h2 className="font-extrabold text-lg text-slate-900">{t('profile.driverTitle')}</h2>
+                <p className="text-xs text-slate-500">{t('profile.driverSub')}</p>
               </div>
 
               <div className="grid sm:grid-cols-2 gap-3 text-xs">
-                <div className="p-3 rounded-xl bg-slate-50 border"><strong>Driving Licence:</strong> {driver?.drivingLicenceNumber}</div>
-                <div className="p-3 rounded-xl bg-slate-50 border"><strong>Verification:</strong> {driver?.verificationStatus}</div>
-                <div className="p-3 rounded-xl bg-slate-50 border"><strong>Age:</strong> {driver?.age || '-'} yrs</div>
-                <div className="p-3 rounded-xl bg-slate-50 border"><strong>Email:</strong> {driver?.email}</div>
+                <div className="p-3 rounded-xl bg-slate-50 border"><strong>{t('profile.dlNumber')}:</strong> {driver?.drivingLicenceNumber}</div>
+                <div className="p-3 rounded-xl bg-slate-50 border"><strong>{t('profile.verification')}:</strong> {t(`status.${(driver?.verificationStatus || 'pending').toLowerCase()}`, { defaultValue: driver?.verificationStatus })}</div>
+                <div className="p-3 rounded-xl bg-slate-50 border"><strong>{t('profile.age')}:</strong> {driver?.age || '-'}</div>
+                <div className="p-3 rounded-xl bg-slate-50 border"><strong>{t('profile.email')}:</strong> {driver?.email}</div>
               </div>
               <div className="grid sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold mb-1">Full Name</label>
+                  <label className="block text-xs font-semibold mb-1">{t('profile.fullName')}</label>
                   <input type="text" value={profileForm.fullName} onChange={(e) => setProfileForm((p) => ({ ...p, fullName: e.target.value }))} className="w-full rounded-xl border px-3 py-2 text-sm" />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold mb-1">Phone</label>
+                  <label className="block text-xs font-semibold mb-1">{t('profile.phone')}</label>
                   <input type="text" value={profileForm.phone} onChange={(e) => setProfileForm((p) => ({ ...p, phone: e.target.value }))} className="w-full rounded-xl border px-3 py-2 text-sm" />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-semibold mb-1">Address</label>
+                  <label className="block text-xs font-semibold mb-1">{t('profile.address')}</label>
                   <input type="text" value={profileForm.address} onChange={(e) => setProfileForm((p) => ({ ...p, address: e.target.value }))} className="w-full rounded-xl border px-3 py-2 text-sm" />
                 </div>
               </div>

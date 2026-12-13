@@ -228,10 +228,12 @@ export default function AdminPortal() {
     socket.on('admin:sos_created', refreshMonitor);
     socket.on('trip:status_update', refreshMonitor);
     socket.on('ambulance:location_update', refreshMonitor);
+    socket.on('connect', refreshMonitor);
     return () => {
       socket.off('admin:sos_created', refreshMonitor);
       socket.off('trip:status_update', refreshMonitor);
       socket.off('ambulance:location_update', refreshMonitor);
+      socket.off('connect', refreshMonitor);
     };
   }, [socket]);
 
@@ -585,18 +587,18 @@ export default function AdminPortal() {
             <div className="space-y-6">
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
                 {[
-                  ['Registered Users', s.totalUsers, 'text-[#3949AB]'],
-                  ['Drivers', s.totalDrivers, 'text-blue-700'],
-                  ['Ambulances (Avail/Busy/Off)', `${s.totalAmbulances || 0} (${s.availableAmbulances || 0}/${s.busyAmbulances || 0}/${s.offlineAmbulances || 0})`, 'text-emerald-700'],
-                  ['Hospitals', s.totalHospitals, 'text-teal-700'],
-                  ['Active Requests', s.activeRequests, 'text-red-600'],
-                  ['Completed Trips', s.completedTrips, 'text-slate-900'],
-                  ['Pending Drivers', s.pendingDriverVerifications, 'text-amber-700'],
-                  ['Pending Hospitals', s.pendingHospitalVerifications, 'text-amber-700'],
-                  ['Complaints', s.totalComplaints, 'text-red-700'],
-                  ['Flagged SOS', s.flaggedSosCount, 'text-orange-700'],
+                  [t('admin.kpiUsers'), s.totalUsers, 'text-[#3949AB]'],
+                  [t('admin.kpiDrivers'), s.totalDrivers, 'text-blue-700'],
+                  [t('admin.kpiAmbulances'), `${s.totalAmbulances || 0} (${s.availableAmbulances || 0}/${s.busyAmbulances || 0}/${s.offlineAmbulances || 0})`, 'text-emerald-700'],
+                  [t('admin.kpiHospitals'), s.totalHospitals, 'text-teal-700'],
+                  [t('admin.kpiActiveReq'), s.activeRequests, 'text-red-600'],
+                  [t('admin.kpiCompleted'), s.completedTrips, 'text-slate-900'],
+                  [t('admin.kpiPendingDrivers'), s.pendingDriverVerifications, 'text-amber-700'],
+                  [t('admin.kpiPendingHosp'), s.pendingHospitalVerifications, 'text-amber-700'],
+                  [t('admin.kpiComplaints'), s.totalComplaints, 'text-red-700'],
+                  [t('admin.kpiFlagged'), s.flaggedSosCount, 'text-orange-700'],
                   [t('admin.responseTimeLabel'), avgResponseDisplay, 'text-indigo-700'],
-                  ['Cancellations', s.cancelledCount, 'text-slate-600'],
+                  [t('admin.kpiCancelled'), s.cancelledCount, 'text-slate-600'],
                 ].map(([label, val, color]) => (
                   <div key={label} className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
                     <div className="text-[11px] font-medium text-slate-500">{label}</div>
@@ -770,7 +772,7 @@ export default function AdminPortal() {
           {activeTab === 'users' && (
             <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="font-extrabold text-lg text-slate-900">Registered Users Management</h2>
+                <h2 className="font-extrabold text-lg text-slate-900">{t('admin.usersTitle')}</h2>
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
@@ -791,22 +793,7 @@ export default function AdminPortal() {
                     }
                     className="px-3.5 py-2 rounded-xl bg-[#3949AB] text-white text-xs font-bold inline-flex items-center gap-1"
                   >
-                    <Plus className="w-3.5 h-3.5" /> Add User
-                  </button>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      try {
-                        const { data } = await api.post('/admin/seed-external-demo');
-                        addToast(`${data.message} (${(data.sourcesUsed || []).join(', ')})`, 'success');
-                        loadAll();
-                      } catch (err) {
-                        addToast(err.message, 'error');
-                      }
-                    }}
-                    className="px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-[#3949AB] border border-indigo-200 text-xs font-bold"
-                  >
-                    + Import Profiles (RandomUser / FakerAPI)
+                    <Plus className="w-3.5 h-3.5" /> {t('admin.addUser')}
                   </button>
                 </div>
               </div>
@@ -814,11 +801,11 @@ export default function AdminPortal() {
                 <table className="w-full text-xs text-left">
                   <thead className="bg-slate-50 text-slate-600 uppercase">
                     <tr>
-                      <th className="p-3">Name</th>
-                      <th className="p-3">Contact</th>
-                      <th className="p-3">Aadhaar (Masked)</th>
-                      <th className="p-3">Status</th>
-                      <th className="p-3">Actions</th>
+                      <th className="p-3">{t('profile.fullName')}</th>
+                      <th className="p-3">{t('profile.phone')} / {t('profile.email')}</th>
+                      <th className="p-3">{t('profile.aadhaarMasked')}</th>
+                      <th className="p-3">{t('common.statusLabel')}</th>
+                      <th className="p-3">{t('common.actions')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -884,7 +871,7 @@ export default function AdminPortal() {
             <div className="space-y-6">
               <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="font-extrabold text-lg text-slate-900">Driver Verification & Management</h2>
+                  <h2 className="font-extrabold text-lg text-slate-900">{t('admin.driversTitle')}</h2>
                   <button
                     type="button"
                     onClick={() =>
@@ -904,7 +891,7 @@ export default function AdminPortal() {
                     }
                     className="px-3.5 py-2 rounded-xl bg-[#3949AB] text-white text-xs font-bold inline-flex items-center gap-1"
                   >
-                    <Plus className="w-3.5 h-3.5" /> Add Driver
+                    <Plus className="w-3.5 h-3.5" /> {t('admin.addDriver')}
                   </button>
                 </div>
                 <div className="overflow-x-auto">
@@ -1080,7 +1067,7 @@ export default function AdminPortal() {
               <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <h2 className="font-extrabold text-lg text-slate-900">Hospitals Verification & Facilities Review</h2>
+                    <h2 className="font-extrabold text-lg text-slate-900">{t('admin.hospitalsTitle')}</h2>
                     <p className="text-xs text-slate-500">Hospital Registration Approval is distinct from Independent Facility Verification.</p>
                   </div>
                   <button
@@ -1104,7 +1091,7 @@ export default function AdminPortal() {
                     }
                     className="px-3.5 py-2 rounded-xl bg-[#3949AB] text-white text-xs font-bold inline-flex items-center gap-1"
                   >
-                    <Plus className="w-3.5 h-3.5" /> Add Hospital
+                    <Plus className="w-3.5 h-3.5" /> {t('admin.addHospital')}
                   </button>
                 </div>
                 <div className="overflow-x-auto">
@@ -1562,11 +1549,11 @@ export default function AdminPortal() {
           {/* ADMIN PROFILE */}
           {activeTab === 'profile' && (
             <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-3 max-w-xl text-sm">
-              <h2 className="font-extrabold text-lg text-slate-900">Administrator Profile</h2>
-              <div><strong>Name:</strong> {account?.fullName}</div>
-              <div><strong>Email:</strong> {account?.email}</div>
-              <div><strong>Department:</strong> {account?.department}</div>
-              <div><strong>Aadhaar (Masked):</strong> {account?.aadhaar?.maskedNumber || 'N/A'} ({account?.aadhaar?.verificationStatus})</div>
+              <h2 className="font-extrabold text-lg text-slate-900">{t('profile.adminTitle')}</h2>
+              <div><strong>{t('profile.fullName')}:</strong> {account?.fullName}</div>
+              <div><strong>{t('profile.email')}:</strong> {account?.email}</div>
+              <div><strong>{t('profile.department')}:</strong> {account?.department}</div>
+              <div><strong>{t('profile.aadhaarMasked')}:</strong> {account?.aadhaar?.maskedNumber || 'N/A'} ({account?.aadhaar?.verificationStatus})</div>
             </div>
           )}
         </div>

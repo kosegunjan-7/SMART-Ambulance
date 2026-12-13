@@ -10,9 +10,9 @@ const MedicalHistory = require('../models/MedicalHistory');
 const { authenticate, requireRole, requireVerifiedDriver } = require('../middleware/auth');
 const { haversineDistanceKm } = require('../services/pricingService');
 const { sendNotification, getSocketIO } = require('../services/notificationService');
-const { startSimulatedTripMovement, stopSimulatedTripMovement } = require('../services/simulationService');
+const { startSimulatedTripMovement } = require('../services/simulationService');
 const { clearDispatchRetry } = require('../services/dispatchService');
-const { recommendHospitals } = require('../services/hospitalService');
+const { advanceTripStatus, evaluateGeofenceAndSync } = require('../services/tripSyncService');
 
 const router = express.Router();
 router.use(authenticate, requireRole('driver'));
@@ -193,6 +193,10 @@ router.post('/location', async (req, res, next) => {
       return res.status(400).json({ message: 'Valid lat and lng coordinates required.' });
     }
 
+    const prevAmb = await Ambulance.findOne({ driverId: req.user._id }).lean();
+    const [prevLng, prevLat] = prevAmb?.location?.coordinates || [lng, lat];
+    const movedKm = haversineDistanceKm(prevLat, prevLng, lat, lng);
+
     const amb = await Ambulance.findOneAndUpdate(
       { driverId: req.user._id },
       {
@@ -208,6 +212,7 @@ router.post('/location', async (req, res, next) => {
       currentStatus: { $nin: ['Trip Completed', 'Cancelled'] },
     });
 
+    let syncedTrip = activeTrip;
     if (activeTrip) {
       activeTrip.currentAmbulanceLocation = { type: 'Point', coordinates: [lng, lat] };
       await activeTrip.save();
@@ -222,14 +227,23 @@ router.post('/location', async (req, res, next) => {
         };
         io.to(`trip:${activeTrip._id}`).emit('trip:location_update', payload);
         io.to(`user:${activeTrip.userId}`).emit('trip:location_update', payload);
+        io.to(`driver:${activeTrip.driverId}`).emit('trip:location_update', payload);
         if (activeTrip.hospitalId) {
           io.to(`hospital:${activeTrip.hospitalId}`).emit('trip:location_update', payload);
         }
         io.to('role:admin').emit('ambulance:location_update', payload);
       }
+      syncedTrip = await evaluateGeofenceAndSync({
+        trip: activeTrip,
+        driverId: req.user._id,
+        lat,
+        lng,
+        movedKm,
+        io,
+      });
     }
 
-    res.json({ location: amb?.location || null });
+    res.json({ location: amb?.location || null, trip: syncedTrip || null });
   } catch (err) {
     next(err);
   }
@@ -408,12 +422,14 @@ router.post('/requests/:requestId/accept', requireVerifiedDriver, async (req, re
     }
 
     if (io) {
-      io.to(`user:${sosReq.userId}`).emit('trip:status_update', {
+      const acceptPayload = {
         requestId: String(sosReq._id),
         tripId: String(trip._id),
         status: 'Driver Accepted',
         trip,
-      });
+      };
+      io.to(`user:${sosReq.userId}`).emit('trip:status_update', acceptPayload);
+      io.to(`driver:${req.user._id}`).emit('trip:status_update', acceptPayload);
       io.to('role:admin').emit('trip:status_update', { tripId: String(trip._id), status: 'Driver Accepted' });
       startSimulatedTripMovement({ tripId: trip._id, io });
     }
@@ -460,155 +476,22 @@ router.post('/requests/:requestId/reject', requireVerifiedDriver, async (req, re
 router.post('/trips/:tripId/status', requireVerifiedDriver, async (req, res, next) => {
   try {
     const { status, note } = req.body;
-    if (!DRIVER_TRIP_STEPS.includes(status)) {
-      return res.status(400).json({ message: 'Invalid trip status step.' });
-    }
+    const ownedTrip = await Trip.findOne({ _id: req.params.tripId, driverId: req.user._id });
+    if (!ownedTrip) return res.status(404).json({ message: 'Trip not found.' });
 
-    const trip = await Trip.findOne({ _id: req.params.tripId, driverId: req.user._id });
-    if (!trip) return res.status(404).json({ message: 'Trip not found.' });
-    if (['Trip Completed', 'Cancelled'].includes(trip.currentStatus)) {
-      return res.status(400).json({ message: 'Trip is already finalized.' });
-    }
-
-    trip.currentStatus = status;
-    if (status === 'Trip Completed') {
-      trip.completedAt = new Date();
-      trip.estimatedEtaMinutes = 0;
-    }
-    await trip.save();
-
-    const amb = await Ambulance.findById(trip.ambulanceId);
-    const sosReq = await EmergencyRequest.findById(trip.requestId);
-    const patientMsg = note || PATIENT_STAGE_MESSAGES[status] || status;
-
-    // Fastly assign the nearest verified hospital within 20 km of the pickup location when ambulance reaches pickup
-    let assignedHospital = trip.hospitalId ? await Hospital.findById(trip.hospitalId) : null;
-    if (status === 'Driver Reached Pickup Location' && sosReq) {
-      const [pLng, pLat] = sosReq.pickupLocation?.coordinates || trip.pickupLocation?.coordinates || [];
-      if (Number.isFinite(pLat) && Number.isFinite(pLng)) {
-        const hospResult = await recommendHospitals({
-          lat: pLat,
-          lng: pLng,
-          emergencyType: sosReq.emergencyType,
-          preferredCategory: sosReq.preferredHospitalCategory,
-        });
-        const nearest = hospResult.recommendations[0];
-        if (nearest?.hospital) {
-          const prevHospitalId = trip.hospitalId ? String(trip.hospitalId) : null;
-          assignedHospital = await Hospital.findById(nearest.hospital._id);
-          trip.hospitalId = nearest.hospital._id;
-          trip.hospitalLocation = nearest.hospital.location;
-          await trip.save();
-
-          sosReq.recommendedHospitalId = nearest.hospital._id;
-          sosReq.hospitalRecommendationReason = nearest.recommendationReason;
-          await sosReq.save();
-
-          if (assignedHospital && prevHospitalId !== String(assignedHospital._id)) {
-            let consentedMed = null;
-            if (sosReq.shareMedicalHistoryConsent) {
-              consentedMed = await MedicalHistory.findOne({ userId: sosReq.userId });
-            }
-            await sendNotification({
-              recipientId: assignedHospital._id,
-              recipientRole: 'hospital',
-              title: 'Nearest Hospital Assigned — Incoming Ambulance',
-              message: `${amb?.type || ''} Ambulance ${amb?.registrationNumber || ''} reached pickup and is routing to your hospital (${nearest.distanceKm} km away).`,
-              type: 'hospital',
-              relatedTripId: trip._id,
-              relatedRequestId: sosReq._id,
-            });
-            const ioNow = getSocketIO();
-            if (ioNow) {
-              ioNow.to(`hospital:${assignedHospital._id}`).emit('hospital:incoming_ambulance', {
-                trip,
-                request: sosReq,
-                consentedMedicalHistory: consentedMed,
-              });
-            }
-          }
-        }
-      }
-    }
-
-    const log = await TripStatusLog.create({
-      tripId: trip._id,
-      requestId: trip.requestId,
-      status,
-      updatedById: req.user._id,
-      updatedByRole: 'driver',
-      note: patientMsg,
-      location: amb?.location || trip.currentAmbulanceLocation,
+    const { trip, log, alreadySynced } = await advanceTripStatus({
+      tripId: ownedTrip._id,
+      nextStatus: status,
+      actorId: req.user._id,
+      actorRole: 'driver',
+      note,
     });
 
-    if (sosReq) {
-      sosReq.currentTimelineStatus = status;
-      sosReq.status = status === 'Trip Completed' ? 'Completed' : 'In Progress';
-      await sosReq.save();
-    }
-
-    if (status === 'Trip Completed') {
-      stopSimulatedTripMovement(trip._id);
-      const nextStatus = req.user.manualOffline ? 'Offline' : 'Available';
-      req.user.availabilityStatus = nextStatus;
-      req.user.completedTrips += 1;
-      req.user.totalEarnings += trip.finalFareBreakdown?.totalAmount || 0;
-      await req.user.save();
-
-      if (amb) {
-        amb.status = nextStatus;
-        await amb.save();
-      }
-
-      const PaymentAndFine = require('../models/PaymentAndFine');
-      await PaymentAndFine.create({
-        invoiceNumber: `INV-${Date.now().toString().slice(-6)}`,
-        requestId: trip.requestId,
-        tripId: trip._id,
-        userId: trip.userId,
-        driverId: req.user._id,
-        type: 'Trip Fare',
-        amount: trip.finalFareBreakdown?.totalAmount || 0,
-        breakdown: trip.finalFareBreakdown,
-        status: sosReq?.priority === 'Critical' ? 'Deferred (Critical)' : 'Paid (Demo)',
-        notes: sosReq?.priority === 'Critical'
-          ? 'Critical emergency never blocked by payment; settled post-trip.'
-          : 'Completed emergency trip invoice (Demo)',
-      });
-    }
-
-    await sendNotification({
-      recipientId: trip.userId,
-      recipientRole: 'user',
-      title: `Trip Update: ${status}`,
-      message: patientMsg,
-      type: 'trip',
-      relatedTripId: trip._id,
-      relatedRequestId: trip.requestId,
+    res.json({
+      message: alreadySynced ? `Trip is already at ${status}.` : `Trip status updated to ${status}.`,
+      trip,
+      log,
     });
-
-    const io = getSocketIO();
-    if (io) {
-      const eventPayload = {
-        requestId: String(trip.requestId),
-        tripId: String(trip._id),
-        status,
-        message: patientMsg,
-        log,
-        trip,
-      };
-      io.to(`trip:${trip._id}`).emit('trip:status_update', eventPayload);
-      io.to(`user:${trip.userId}`).emit('trip:status_update', eventPayload);
-      if (trip.hospitalId) {
-        io.to(`hospital:${trip.hospitalId}`).emit('trip:status_update', eventPayload);
-      }
-      if (trip.shareToken) {
-        io.to(`share:${trip.shareToken}`).emit('trip:status_update', eventPayload);
-      }
-      io.to('role:admin').emit('trip:status_update', eventPayload);
-    }
-
-    res.json({ message: `Trip status updated to ${status}.`, trip, log });
   } catch (err) {
     next(err);
   }

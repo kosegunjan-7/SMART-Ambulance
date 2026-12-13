@@ -138,9 +138,11 @@ export default function HospitalPortal() {
     const onTripUpdate = () => loadDashboard();
     socket.on('hospital:incoming_ambulance', onIncoming);
     socket.on('trip:status_update', onTripUpdate);
+    socket.on('connect', onTripUpdate);
     return () => {
       socket.off('hospital:incoming_ambulance', onIncoming);
       socket.off('trip:status_update', onTripUpdate);
+      socket.off('connect', onTripUpdate);
     };
   }, [socket]);
 
@@ -259,7 +261,7 @@ export default function HospitalPortal() {
                 <div className={`px-3.5 py-2 rounded-xl text-xs font-bold border ${isStale ? 'bg-amber-50 border-amber-300 text-amber-800' : 'bg-teal-50 border-teal-200 text-teal-900'}`}>
                   <div className="flex items-center gap-1.5">
                     <Clock className="w-4 h-4" />
-                    Last Update: {facility?.lastUpdatedAt ? new Date(facility.lastUpdatedAt).toLocaleString() : 'Never'}
+                    {t('hospital.lastUpdated')}: {facility?.lastUpdatedAt ? new Date(facility.lastUpdatedAt).toLocaleString() : '—'}
                   </div>
                   <div className="text-[11px] font-medium mt-0.5">
                     By: {facility?.updatedByStaffName || 'N/A'} ({facility?.updatedByStaffRole || 'Staff'}) {isStale ? '— ⚠ Stale (>6h)' : ''}
@@ -307,8 +309,8 @@ export default function HospitalPortal() {
                           <span>{tr.ambulanceId?.registrationNumber} ({tr.ambulanceId?.type})</span>
                           <span>ETA ~{tr.estimatedEtaMinutes || 6} min</span>
                         </div>
-                        <div>Emergency: <strong>{tr.requestId?.emergencyType}</strong> ({tr.requestId?.priority})</div>
-                        <div>Status: <strong>{tr.currentStatus}</strong> • Decision: <strong>{tr.hospitalDecision}</strong></div>
+                        <div>{t('sos.emergencyType')}: <strong>{t(`sos.categories.${tr.requestId?.emergencyType}`, { defaultValue: tr.requestId?.emergencyType })}</strong> ({tr.requestId?.priority})</div>
+                        <div>{t('common.statusLabel')}: <strong>{t(`timeline.${tr.currentStatus}`, { defaultValue: tr.currentStatus })}</strong> • {tr.hospitalDecision}</div>
                       </div>
                     ))
                   )}
@@ -452,7 +454,7 @@ export default function HospitalPortal() {
                   </datalist>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Staff Role</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">{t('hospital.staffRoleLabel')}</label>
                   <select value={facForm.staffRole} onChange={(e) => setFacForm((f) => ({ ...f, staffRole: e.target.value }))} className="w-full rounded-xl border px-3 py-2 text-sm">
                     <option value="Hospital Admin">Hospital Admin</option>
                     <option value="Emergency Doctor">Emergency Doctor</option>
@@ -546,7 +548,7 @@ export default function HospitalPortal() {
                           onClick={() => handleDecision(tr._id, 'Rejected')}
                           className="px-3.5 py-2 rounded-xl border border-red-300 text-red-700 text-xs font-bold inline-flex items-center gap-1"
                         >
-                          <XCircle className="w-4 h-4" /> Reject
+                          <XCircle className="w-4 h-4" /> {t('hospital.rejectIncoming')}
                         </button>
                         <button
                           type="button"
@@ -554,7 +556,7 @@ export default function HospitalPortal() {
                           onClick={() => handleDecision(tr._id, 'Accepted')}
                           className="px-4 py-2 rounded-xl bg-[#00897B] text-white text-xs font-bold inline-flex items-center gap-1"
                         >
-                          <CheckCircle2 className="w-4 h-4" /> Accept Incoming
+                          <CheckCircle2 className="w-4 h-4" /> {t('hospital.acceptIncoming')}
                         </button>
                       </div>
                     </div>
@@ -569,7 +571,7 @@ export default function HospitalPortal() {
 
                       <div className="p-3 rounded-xl bg-teal-50/70 border border-teal-200">
                         <div className="font-bold text-teal-900 mb-1 flex items-center gap-1">
-                          <ShieldCheck className="w-3.5 h-3.5" /> Consented Medical History
+                          <ShieldCheck className="w-3.5 h-3.5" /> {t('hospital.consentedMedical')}
                         </div>
                         {tr.shareMedicalHistoryConsent && tr.consentedMedicalHistory ? (
                           <div className="space-y-0.5 text-teal-900">
@@ -595,7 +597,7 @@ export default function HospitalPortal() {
           {activeTab === 'history' && (
             <div className="grid lg:grid-cols-2 gap-6">
               <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
-                <h3 className="font-bold text-base text-slate-900">Incoming & Completed Records</h3>
+                <h3 className="font-bold text-base text-slate-900">{t('hospital.recordsTitle')}</h3>
                 {historyData.trips.length === 0 ? (
                   <EmptyState title={t('common.noData')} />
                 ) : (
@@ -605,14 +607,14 @@ export default function HospitalPortal() {
                         <div className="font-bold">{tr.tripCode} — {tr.requestId?.emergencyType}</div>
                         <div className="text-slate-500">Ambulance: {tr.ambulanceId?.registrationNumber} • Driver: {tr.driverId?.fullName}</div>
                       </div>
-                      <span className="font-semibold text-teal-700">{tr.currentStatus}</span>
+                      <span className="font-semibold text-teal-700">{t(`timeline.${tr.currentStatus}`, { defaultValue: tr.currentStatus })}</span>
                     </div>
                   ))
                 )}
               </div>
 
               <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
-                <h3 className="font-bold text-base text-slate-900">Hospital Ratings & Reviews ({hospital?.ratingAverage?.toFixed(1) || '0.0'}★)</h3>
+                <h3 className="font-bold text-base text-slate-900">{t('hospital.ratingsTitle')} ({hospital?.ratingAverage?.toFixed(1) || '0.0'}★)</h3>
                 {historyData.ratings.length === 0 ? (
                   <EmptyState title="No reviews yet" />
                 ) : (
@@ -633,30 +635,30 @@ export default function HospitalPortal() {
           {/* HOSPITAL PROFILE TAB */}
           {activeTab === 'profile' && (
             <form onSubmit={saveProfile} className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4 max-w-2xl">
-              <h2 className="font-extrabold text-lg text-slate-900">Hospital Profile Management</h2>
+              <h2 className="font-extrabold text-lg text-slate-900">{t('hospital.profileTitle')}</h2>
               <div className="grid sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold mb-1">Hospital Name</label>
+                  <label className="block text-xs font-semibold mb-1">{t('profile.hospitalName')}</label>
                   <input type="text" value={profileForm.hospitalName} onChange={(e) => setProfileForm((p) => ({ ...p, hospitalName: e.target.value }))} className="w-full rounded-xl border px-3 py-2 text-sm" />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold mb-1">Contact Number</label>
+                  <label className="block text-xs font-semibold mb-1">{t('profile.contactNo')}</label>
                   <input type="text" value={profileForm.contactNumber} onChange={(e) => setProfileForm((p) => ({ ...p, contactNumber: e.target.value }))} className="w-full rounded-xl border px-3 py-2 text-sm" />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold mb-1">Emergency Helpline</label>
+                  <label className="block text-xs font-semibold mb-1">{t('profile.helpline')}</label>
                   <input type="text" value={profileForm.emergencyContact} onChange={(e) => setProfileForm((p) => ({ ...p, emergencyContact: e.target.value }))} className="w-full rounded-xl border px-3 py-2 text-sm" />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold mb-1">Working Hours</label>
+                  <label className="block text-xs font-semibold mb-1">{t('profile.workingHours')}</label>
                   <input type="text" value={profileForm.workingHours} onChange={(e) => setProfileForm((p) => ({ ...p, workingHours: e.target.value }))} className="w-full rounded-xl border px-3 py-2 text-sm" />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-semibold mb-1">Address</label>
+                  <label className="block text-xs font-semibold mb-1">{t('profile.address')}</label>
                   <input type="text" value={profileForm.address} onChange={(e) => setProfileForm((p) => ({ ...p, address: e.target.value }))} className="w-full rounded-xl border px-3 py-2 text-sm" />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-semibold mb-1">Departments (comma-separated)</label>
+                  <label className="block text-xs font-semibold mb-1">{t('profile.departments')}</label>
                   <input type="text" value={profileForm.departments} onChange={(e) => setProfileForm((p) => ({ ...p, departments: e.target.value }))} className="w-full rounded-xl border px-3 py-2 text-sm" />
                 </div>
               </div>

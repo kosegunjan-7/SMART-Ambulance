@@ -1,7 +1,9 @@
 import React from 'react';
 import { Receipt, X } from 'lucide-react';
+import { useLanguage } from '../../i18n/LanguageContext';
 
 export default function InvoiceModal({ invoice, onClose }) {
+  const { t } = useLanguage();
   if (!invoice) return null;
   const b = invoice.breakdown || {};
   return (
@@ -27,7 +29,7 @@ export default function InvoiceModal({ invoice, onClose }) {
             <span className="font-semibold">{invoice.type}</span>
           </div>
           <div className="flex justify-between">
-            <span className="text-slate-500">Status</span>
+            <span className="text-slate-500">{t('common.statusLabel')}</span>
             <span className="font-semibold text-emerald-700">{String(invoice.status || '').replace(' (Demo)', '')}</span>
           </div>
         </div>

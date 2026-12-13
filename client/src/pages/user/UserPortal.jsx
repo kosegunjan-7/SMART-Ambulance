@@ -108,7 +108,7 @@ export default function UserPortal() {
 
   // Profile & Medical History
   const [profileForm, setProfileForm] = useState({
-    fullName: '', phone: '', address: '', gender: 'Prefer not to say', bloodGroup: 'O+', profilePicture: '', dateOfBirth: '',
+    fullName: '', phone: '', address: '', gender: 'Prefer not to say', bloodGroup: 'O+', dateOfBirth: '',
     emergencyContacts: [],
   });
   const [medForm, setMedForm] = useState({ allergies: '', chronicConditions: '', currentMedications: '', notes: '' });
@@ -207,7 +207,6 @@ export default function UserPortal() {
         address: p.address || '',
         gender: p.gender || 'Prefer not to say',
         bloodGroup: p.bloodGroup || 'O+',
-        profilePicture: p.profilePicture || '',
         dateOfBirth: p.dateOfBirth ? p.dateOfBirth.slice(0, 10) : '',
         emergencyContacts: p.emergencyContacts || [],
       });
@@ -271,16 +270,23 @@ export default function UserPortal() {
       });
     };
     const onStatus = (payload) => {
-      addToast(`Trip Update: ${payload.status}`, 'info');
+      const translated = payload?.status ? t(`timeline.${payload.status}`, { defaultValue: payload.status }) : '';
+      if (translated) addToast(translated, 'info');
+      loadActive();
+      loadHistory();
+    };
+    const onReconnect = () => {
       loadActive();
       loadHistory();
     };
 
     socket.on('trip:location_update', onLocation);
     socket.on('trip:status_update', onStatus);
+    socket.on('connect', onReconnect);
     return () => {
       socket.off('trip:location_update', onLocation);
       socket.off('trip:status_update', onStatus);
+      socket.off('connect', onReconnect);
     };
   }, [socket]);
 
@@ -1091,7 +1097,7 @@ export default function UserPortal() {
                             {activeReq.bookingType || 'SOS'} Booking
                           </span>
                           <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${clearTripStatus === 'Trip Completed' ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-100 text-blue-800'}`}>
-                            {clearTripStatus}
+                            {t(`timeline.${clearTripStatus}`, { defaultValue: clearTripStatus })}
                           </span>
                         </div>
                         <h3 className="font-extrabold text-base text-slate-900 mt-1">
@@ -1109,7 +1115,7 @@ export default function UserPortal() {
                             onClick={() => createShareLink(activeTrip._id)}
                             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-50 text-blue-700 text-xs font-bold border border-blue-200"
                           >
-                            <Share2 className="w-3.5 h-3.5" /> Share Live Link
+                            <Share2 className="w-3.5 h-3.5" /> {t('userPortal.shareLiveLink')}
                           </button>
                         )}
                         {clearTripStatus !== 'Trip Completed' && (
@@ -1165,12 +1171,12 @@ export default function UserPortal() {
                   <div className="space-y-4">
                     {/* Clear Trip Details Card (no Target Hospital / Hospital Response fields on user side) */}
                     <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-2.5 text-xs">
-                      <h3 className="font-bold text-sm text-slate-900">Trip & Ambulance Details</h3>
+                      <h3 className="font-bold text-sm text-slate-900">{t('userPortal.liveTrackingTitle')}</h3>
                       <div className="space-y-1.5 text-slate-700">
                         <div><strong>Booking Code:</strong> {activeReq.requestCode}</div>
                         {activeTrip && <div><strong>Trip ID:</strong> {activeTrip.tripCode}</div>}
                         <div><strong>Booking Type:</strong> {activeReq.bookingType || 'SOS'}</div>
-                        <div><strong>Trip Status:</strong> <span className="font-bold text-blue-700">{clearTripStatus}</span></div>
+                        <div><strong>{t('common.statusLabel')}:</strong> <span className="font-bold text-blue-700">{t(`timeline.${clearTripStatus}`, { defaultValue: clearTripStatus })}</span></div>
                         <div><strong>Pickup:</strong> {activeReq.pickupAddress}</div>
                         {activeReq.destinationAddress && <div><strong>Destination:</strong> {activeReq.destinationAddress}</div>}
                         {activeReq.scheduledFor && (
@@ -1213,7 +1219,7 @@ export default function UserPortal() {
             <div className="space-y-4">
               <div className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="font-extrabold text-lg text-slate-900">Nearest Hospitals Within 20 km of Pickup</h2>
+                  <h2 className="font-extrabold text-lg text-slate-900">{t('userPortal.nearbyHospitalsTitle')}</h2>
                   <p className="text-xs text-slate-500">
                     {(activeData.hospitalSearchSummary || previewData.hospitalSearchSummary)?.message ||
                       'Calculated from your selected pickup location via OSRM road distance and sorted nearest to farthest.'}
@@ -1227,8 +1233,8 @@ export default function UserPortal() {
               {(activeData.hospitalRecommendations?.length ? activeData.hospitalRecommendations : previewData.recommendedHospitals).length === 0 ? (
                 <EmptyState
                   icon={Building2}
-                  title="No suitable nearby hospital found within 20 km"
-                  subtitle="For immediate life-threatening emergencies, please call 112 or 108."
+                  title={t('userPortal.noHospitals20km')}
+                  subtitle={t('emergencyNotice')}
                 />
               ) : (
                 <div className="grid md:grid-cols-2 gap-4">
@@ -1288,9 +1294,9 @@ export default function UserPortal() {
           {activeTab === 'history' && (
             <div className="space-y-6">
               <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
-                <h2 className="font-extrabold text-lg text-slate-900">Booking & Trip History</h2>
+                <h2 className="font-extrabold text-lg text-slate-900">{t('userPortal.historyTitle')}</h2>
                 {historyData.requests.length === 0 ? (
-                  <EmptyState title="No bookings yet" />
+                  <EmptyState title={t('common.noData')} />
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="w-full text-xs text-left">
@@ -1299,9 +1305,9 @@ export default function UserPortal() {
                           <th className="p-3">Request / Type</th>
                           <th className="p-3">Route</th>
                           <th className="p-3">Driver & Ambulance</th>
-                          <th className="p-3">Status</th>
+                          <th className="p-3">{t('common.statusLabel')}</th>
                           <th className="p-3">Est. Fare</th>
-                          <th className="p-3">Action</th>
+                          <th className="p-3">{t('common.actions')}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
@@ -1469,26 +1475,22 @@ export default function UserPortal() {
           {/* PROFILE & MEDICAL HISTORY TAB */}
           {activeTab === 'profile' && (
             <form onSubmit={saveProfile} className="bg-white rounded-2xl border border-slate-200 p-6 space-y-5">
-              <h2 className="font-extrabold text-lg text-slate-900">User Profile, Emergency Contacts & Medical History</h2>
+              <h2 className="font-extrabold text-lg text-slate-900">{t('profile.userTitle')}</h2>
               <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Full Name</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">{t('profile.fullName')}</label>
                   <input type="text" value={profileForm.fullName} onChange={(e) => setProfileForm((p) => ({ ...p, fullName: e.target.value }))} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Profile Picture URL</label>
-                  <input type="text" value={profileForm.profilePicture} onChange={(e) => setProfileForm((p) => ({ ...p, profilePicture: e.target.value }))} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Phone Number</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">{t('profile.phone')}</label>
                   <input type="text" value={profileForm.phone} onChange={(e) => setProfileForm((p) => ({ ...p, phone: e.target.value }))} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Date of Birth</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">{t('profile.dob')}</label>
                   <input type="date" value={profileForm.dateOfBirth} onChange={(e) => setProfileForm((p) => ({ ...p, dateOfBirth: e.target.value }))} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Gender</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">{t('profile.gender')}</label>
                   <select value={profileForm.gender} onChange={(e) => setProfileForm((p) => ({ ...p, gender: e.target.value }))} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
                     <option value="Male">Male</option>
                     <option value="Female">Female</option>
@@ -1497,13 +1499,13 @@ export default function UserPortal() {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Blood Group</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">{t('profile.bloodGroup')}</label>
                   <select value={profileForm.bloodGroup} onChange={(e) => setProfileForm((p) => ({ ...p, bloodGroup: e.target.value }))} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
                     {['O+', 'O-', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'Unknown'].map((bg) => <option key={bg} value={bg}>{bg}</option>)}
                   </select>
                 </div>
                 <div className="sm:col-span-2 lg:col-span-3">
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Address</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">{t('profile.address')}</label>
                   <input type="text" value={profileForm.address} onChange={(e) => setProfileForm((p) => ({ ...p, address: e.target.value }))} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
                 </div>
               </div>

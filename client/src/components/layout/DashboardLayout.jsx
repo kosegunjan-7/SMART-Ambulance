@@ -44,16 +44,7 @@ export default function DashboardLayout({
   const [dropdownOpen, setDropdownOpen] = useState(false);
 
   const theme = THEME_CLASSES[role] || THEME_CLASSES.user;
-  const displayName = account?.fullName || account?.hospitalName || 'Portal User';
-  const initials = displayName
-    .split(' ')
-    .slice(0, 2)
-    .map((s) => s[0])
-    .join('')
-    .toUpperCase();
-
-  // Requirement 2A: Remove driver profile photos — use initials/standard icon for drivers only
-  const showPhotoAvatar = role !== 'driver' && Boolean(account?.profilePicture);
+  const displayName = account?.fullName || account?.hospitalName || t(`roles.${role}`);
 
   const handleLogout = () => {
     logout();
@@ -156,20 +147,9 @@ export default function DashboardLayout({
               <button
                 type="button"
                 onClick={() => setDropdownOpen((o) => !o)}
-                className="flex items-center gap-2 pl-1.5 pr-2.5 py-1 rounded-xl border border-slate-200 bg-white hover:bg-slate-50"
+                className="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50"
               >
-                {showPhotoAvatar ? (
-                  <img
-                    src={account.profilePicture}
-                    alt={displayName}
-                    className="w-8 h-8 rounded-full object-cover"
-                  />
-                ) : (
-                  <div className={`w-8 h-8 rounded-full ${theme.brandBg} text-white text-xs font-bold flex items-center justify-center`}>
-                    {initials || <User className="w-4 h-4" />}
-                  </div>
-                )}
-                <span className="hidden md:block text-xs font-semibold text-slate-800 max-w-[140px] truncate">
+                <span className="text-xs font-semibold text-slate-800 max-w-[160px] truncate">
                   {displayName}
                 </span>
                 <ChevronDown className="w-3.5 h-3.5 text-slate-500" />

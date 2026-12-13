@@ -257,31 +257,58 @@ describe('Smart Ambulance System (Indore & India) — Comprehensive API Tests', 
     });
     assert.equal(accept2.status, 409);
 
-    // Driver moves on the way -> reaches pickup -> verifies nearest hospital auto-assigned fast!
-    const onWay = await reqJson(`/driver/trips/${createdTripId}/status`, {
+    // Automatic geofence sync: moving toward pickup -> 'Ambulance On the Way'
+    const moveRes = await reqJson('/driver/location', {
+      method: 'POST',
+      token: driver1Token,
+      body: { lat: 22.742, lng: 75.88 },
+    });
+    assert.equal(moveRes.status, 200);
+    assert.equal(moveRes.data.trip.currentStatus, 'Ambulance On the Way');
+
+    // Entering pickup geofence (<= 150m) -> auto 'Driver Reached Pickup Location' & fast nearest hospital assign
+    const arrivePickup = await reqJson('/driver/location', {
+      method: 'POST',
+      token: driver1Token,
+      body: { lat: 22.7196, lng: 75.8578 },
+    });
+    assert.equal(arrivePickup.status, 200);
+    assert.equal(arrivePickup.data.trip.currentStatus, 'Driver Reached Pickup Location');
+    assert.ok(arrivePickup.data.trip.hospitalId);
+
+    // Prevent backwards status transitions
+    const revertTry = await reqJson(`/driver/trips/${createdTripId}/status`, {
       method: 'POST',
       token: driver1Token,
       body: { status: 'Ambulance On the Way' },
     });
-    assert.equal(onWay.status, 200);
+    assert.equal(revertTry.status, 400);
 
-    const reachedPickup = await reqJson(`/driver/trips/${createdTripId}/status`, {
+    // Explicit pickup confirmation -> 'Patient Onboard'
+    const onboard = await reqJson(`/driver/trips/${createdTripId}/status`, {
       method: 'POST',
       token: driver1Token,
-      body: { status: 'Driver Reached Pickup Location' },
+      body: { status: 'Patient Onboard' },
     });
-    assert.equal(reachedPickup.status, 200);
-    assert.ok(reachedPickup.data.trip.hospitalId);
+    assert.equal(onboard.status, 200);
 
-    // Complete trip
-    for (const step of ['Patient Onboard', 'Reached Hospital', 'Trip Completed']) {
-      const upd = await reqJson(`/driver/trips/${createdTripId}/status`, {
-        method: 'POST',
-        token: driver1Token,
-        body: { status: step },
-      });
-      assert.equal(upd.status, 200);
-    }
+    // Entering hospital geofence (<= 200m) -> auto 'Reached Hospital'
+    const [hLng, hLat] = arrivePickup.data.trip.hospitalLocation.coordinates;
+    const arriveHosp = await reqJson('/driver/location', {
+      method: 'POST',
+      token: driver1Token,
+      body: { lat: hLat, lng: hLng },
+    });
+    assert.equal(arriveHosp.status, 200);
+    assert.equal(arriveHosp.data.trip.currentStatus, 'Reached Hospital');
+
+    // Explicit completion -> 'Trip Completed'
+    const comp = await reqJson(`/driver/trips/${createdTripId}/status`, {
+      method: 'POST',
+      token: driver1Token,
+      body: { status: 'Trip Completed' },
+    });
+    assert.equal(comp.status, 200);
 
     const history = await reqJson('/user/history', { token: userToken });
     const completedTrip = history.data.trips.find((t) => String(t._id) === String(createdTripId));

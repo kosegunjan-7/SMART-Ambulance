@@ -1,6 +1,6 @@
 import React from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
-import { LanguageProvider } from './i18n/LanguageContext';
+import { LanguageProvider, useLanguage } from './i18n/LanguageContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { SocketProvider } from './context/SocketContext';
 import { ToastProvider } from './context/ToastContext';
@@ -15,8 +15,9 @@ import AdminPortal from './pages/admin/AdminPortal';
 
 function ProtectedPortal({ expectedRole, children }) {
   const { account, role, loading } = useAuth();
+  const { t } = useLanguage();
   if (loading) {
-    return <div className="min-h-screen flex items-center justify-center text-sm text-slate-500">Verifying session...</div>;
+    return <div className="min-h-screen flex items-center justify-center text-sm text-slate-500">{t('common.loading')}</div>;
   }
   if (!account || role !== expectedRole) {
     return <Navigate to={`/auth/${expectedRole}`} replace />;
